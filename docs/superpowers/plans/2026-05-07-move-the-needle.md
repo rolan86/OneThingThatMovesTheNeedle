@@ -70,6 +70,8 @@ Out of repo: `~/Library/LaunchAgents/com.move-the-needle.morning.plist` (install
 
 **Commit style.** Imperative subject, body explains why if non-obvious. Co-author trailer per repo norms.
 
+**Markdown fencing convention.** Many task steps show SKILL.md content inside a markdown code fence in the plan. Where that inner content itself contains a code fence (e.g. an output template the engine should emit), use **quadruple-backticks** for the outer plan fence so the inner triple-backticks survive. When pasting into the actual `SKILL.md` file, drop the outer fence and keep the inner triple-backticks.
+
 **Test loop for SKILL.md changes.** Traditional TDD doesn't fit when the "implementation" is markdown instructions executed by an LLM. The fixture-driven loop:
 1. Add or update a fixture in `tests/fixtures/<scenario>/state/` (state directory) and `tests/fixtures/<scenario>/expected.md` (expected brief).
 2. Edit `SKILL.md` to handle the scenario.
@@ -135,7 +137,7 @@ touch plugin/commands/.gitkeep plugin/skills/needle-engine/.gitkeep plugin/sched
 
 - [ ] **Step 1.5: Create `tests/SMOKE.md` skeleton**
 
-Exact contents from spec §10.2, with all checkboxes empty. We'll tick them off as commands ship.
+Copy the 15-line `[ ]` checklist from spec §10.2 verbatim into `tests/SMOKE.md`. We'll tick items off as commands ship.
 
 - [ ] **Step 1.6: Create `scripts/install-symlink.sh`**
 
@@ -210,18 +212,23 @@ No projects registered yet. Run `/needle-add <path-or-name>` to add your first p
 set -euo pipefail
 FIXTURE="$1"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-STATE="$REPO_ROOT/tests/fixtures/$FIXTURE/state"
+export STATE="$REPO_ROOT/tests/fixtures/$FIXTURE/state"
 
 if [ ! -d "$STATE" ]; then
   echo "Fixture not found: $STATE" >&2
   exit 1
 fi
 
-claude -p "Run move-the-needle engine non-interactively. Read state from $STATE, projects from config.yml in that directory. Compute today's pick using the ranking algorithm in needle-engine SKILL.md. Render the brief-with-reasoning format. Write the result to stdout. Read-only on the registry — do not modify any project files." \
+# Both env var (STATE) and inline path are passed — engine honors STATE if set; the
+# inline path is a belt-and-suspenders for prompts where env-var resolution drifts.
+claude -p "Run move-the-needle engine non-interactively. STATE=$STATE. Read state from \$STATE, projects from config.yml in that directory. Compute today's pick using the ranking algorithm in needle-engine SKILL.md. Render the brief-with-reasoning format. Write the result to stdout. Read-only on the registry — do not modify any project files." \
   > "$REPO_ROOT/tests/fixtures/$FIXTURE/actual.md"
 
-echo "--- diff (expected vs actual) ---"
-diff -u "$REPO_ROOT/tests/fixtures/$FIXTURE/expected.md" "$REPO_ROOT/tests/fixtures/$FIXTURE/actual.md" || true
+# Strip the date header from both before diffing so today's date doesn't cause spurious failures.
+strip_date() { sed -E 's/^# Move the Needle — [0-9]{4}-[0-9]{2}-[0-9]{2}/# Move the Needle — DATE/' "$1"; }
+
+echo "--- diff (expected vs actual, dates normalized) ---"
+diff -u <(strip_date "$REPO_ROOT/tests/fixtures/$FIXTURE/expected.md") <(strip_date "$REPO_ROOT/tests/fixtures/$FIXTURE/actual.md") || true
 ```
 
 ```bash
@@ -387,9 +394,16 @@ For each `*.md` file in `<state>/projects/`:
 Output the parsed registry as an internal JSON-shaped data structure (you can keep this in your reasoning context — no need to write to disk).
 ````
 
-- [ ] **Step 4.2: Run the single-clear-winner fixture again, this time asking for a parse dump**
+- [ ] **Step 4.2: Run a one-off `claude -p` call asking the engine to dump what it parsed**
 
-We're not yet rendering a brief; we just want to verify the engine recognizes the three outcomes. A quick way: edit `scripts/run-fixture.sh` temporarily, OR run a one-off `claude -p` call asking the engine to "parse and report what you found in the registry." Confirm it identifies APEX with 3 outcomes (3/5, 0/3, blocked).
+We're not yet rendering a brief; we just want to verify the engine recognizes the three outcomes. Run (do NOT edit `run-fixture.sh` for this — keep it stable):
+
+```bash
+STATE="$(pwd)/tests/fixtures/single-clear-winner/state" \
+  claude -p "Activate the needle-engine skill. STATE=$STATE. Parse the registry at \$STATE/projects/. Report what you found: project count, each project's name and slug, each outcome's title, status, and steps_done/total. Do NOT pick or render — just report parsing."
+```
+
+Confirm output identifies APEX with 3 outcomes (OAuth flow at 3/5 in-progress, pricing page at 0/3 planned, onboarding emails blocked).
 
 - [ ] **Step 4.3: Commit**
 
@@ -425,6 +439,8 @@ status_factor      = 1.0 if status == "in-progress" else 0.7
 
 score = shipping_proximity * weight_factor * status_factor
 ```
+
+**Score is unbounded — do not normalize.** With `weight=5`, full proximity, both bonuses (added later), and `deadline_bonus_max=0.40`, the maximum possible score is approximately 2.22. The `confidence_floor` (used by the fallback path) is a raw cutoff on this same scale.
 
 (Momentum and deadline bonuses arrive in Tasks 7–8. For now, set both to 0.)
 
@@ -767,6 +783,8 @@ description: Show today's move-the-needle pick. Reads the cached today.md if it'
    - Display the file's contents.
    - Exit.
 5. Invoke the needle-engine skill to compute today's pick. The engine writes `<state>/today.md` itself. Display the result.
+
+The `/needle` cache-miss path is read-only on the registry — the engine MUST NOT modify any file under `<state>/projects/` or `<state>/overrides.jsonl` during a live recompute. Only the explicit Update flow (`/needle-update`) and Override flow (`/needle-pick`) write to those files, and only after `y` confirmation. See Task 19 for the full read-only contract.
 ```
 
 - [ ] **Step 11.3: Manual smoke test**
@@ -854,6 +872,8 @@ git commit -m "/needle-update with conversational diff (cap: 1 diff)"
 
 When `/needle-pick <project> [reason]` activates the engine:
 
+(Note: `overrides.jsonl` is a state file, not a registry file. Spec §7.5 explicitly permits writing it before the conversation begins — that is not a guardrail violation. Registry files are only `<state>/projects/*.md`.)
+
 1. If `<project>` doesn't exist as a registry slug, fuzzy-match (Levenshtein distance ≤ 3) against existing slugs. Suggest the closest, list all. Exit.
 2. Compute today's pick (without overriding) so we can log what the engine *would* have picked. Call this `picked_by_skill`.
 3. Compute today's pick *for the user-named project* (highest-scoring outcome of theirs that passes filtering). Call this `overrode_to`. If the project has no candidate outcomes, surface the "no candidate" message and abort the override.
@@ -939,15 +959,17 @@ Then call out:
 
 ## Drift detection
 
-Read `<state>/overrides.jsonl`. For each line in the last 7 days, increment a counter for `(picked_by_skill_project, overrode_to_project)`. If any single source project (the one the engine kept recommending) was overridden ≥3 times in the last 7 days against the same destination, emit:
+Read `<state>/overrides.jsonl`. For each line in the last 7 days, increment a counter for `(picked_by_skill_project, overrode_to_project)`. If any single source project (the one the engine kept recommending) was overridden ≥3 times in the last 7 days, emit this single tail line:
 
 ```
 (7-day pattern: <picked_project> recommended <X>x, picked <Y>x. Want to revisit weights? /needle-update <picked_project>)
 ```
 
-Drift output appears:
-- As a one-line tail on `/needle` output if today is Sunday OR if the user hasn't seen it surfaced this week (track via mtime of `<state>/.last-drift-shown`).
-- Always in `/needle-status` output if any pattern is detected.
+**Where the drift line surfaces:**
+- **In `today.md`** (written by the engine whenever it computes a brief — both interactive `/needle` cache-miss and cron `refresh.sh`): include the drift line at the bottom of the brief if today is **Sunday** AND a pattern is detected. This means cache-hit `/needle` on Sunday displays the line for free (it's baked into today.md). On Monday the cron rewrites today.md without the line — natural, no extra state needed.
+- **In `/needle-status`**: always include the drift line whenever a pattern is detected, regardless of day.
+
+This deliberately matches spec §7.3's "Sunday's `/needle` invocation, or first run after Sunday" semantics: the cron fires at 7am Sunday and writes today.md with the drift line. If the user runs `/needle` later Sunday, it cache-hits and shows the same line. If the user runs `/needle` Monday morning before any new computation, today.md still has Sunday's date — cache invalidates by date mismatch, the engine recomputes with Monday's date and (per the rule above) does NOT include drift. That's the desired "fires once per Sunday" behavior. **No `.last-drift-shown` file is needed.**
 ```
 
 - [ ] **Step 14.2: Build the drift-pattern fixture**
@@ -1138,6 +1160,8 @@ If `$HOME/.claude/move-the-needle/config.yml` does not exist, say "move-the-need
 
 Edit each command file to add this guard at the top.
 
+**Skip the guard on `/needle-setup` and `/needle-uninstall`.** Setup must be runnable when no config exists (that's its purpose). Uninstall must be runnable when setup is half-installed or partially broken — making `/needle-uninstall` depend on a valid config could leave a user unable to clean up.
+
 - [ ] **Step 17.4: End-to-end smoke test**
 
 On a system without `~/.claude/move-the-needle/`:
@@ -1217,12 +1241,25 @@ At the very top of the skill body (after frontmatter):
 ```markdown
 ## Run mode
 
-The engine runs in two modes:
+The engine runs in one of two modes. Mode is determined by a strict, deterministic rule — not by inference.
 
-- **Interactive** (`/needle`, `/needle-update`, `/needle-pick`, etc.): may edit registry files when the user explicitly confirms with `y`.
-- **Non-interactive** (`refresh.sh` invokes `claude -p`): MUST be read-only on the registry. May write only `<state>/today.md` and append to `<state>/logs/` and `<state>/overrides.jsonl` is NOT written here either — only interactive overrides write to it.
+**Mode detection (hard rule):**
+- If the invoking prompt contains the literal token `non-interactively` (the exact string), mode = **cron**.
+- Otherwise, mode = **interactive**.
 
-Detect mode: if the prompt explicitly says "non-interactively" OR if there is no user to ask follow-up questions, treat as non-interactive. When in doubt, choose non-interactive (safer default).
+This token is emitted verbatim by `scheduler/macos/refresh.sh` (see spec §8.2 / Task 16). Interactive command invocations from `/needle`, `/needle-update`, etc. never include it. When in doubt, default to cron — the read-only stance is always safe.
+
+**File write permissions by mode:**
+
+| Path | Interactive | Cron |
+|---|---|---|
+| `<state>/today.md` | yes (overwrite) | yes (overwrite) |
+| `<state>/logs/refresh-*.log` | n/a (logged by refresh.sh, not the engine) | n/a (same) |
+| `<state>/projects/*.md` | yes, only after explicit user `y` confirmation | **NEVER** |
+| `<state>/overrides.jsonl` | yes (append, on `/needle-pick`) | **NEVER** |
+| `<state>/config.yml` | yes, only via `/needle-setup` | **NEVER** |
+
+In **cron mode**, the engine MUST limit its writes to `<state>/today.md`. Any branch that proposes a registry edit (Update flow, Override flow) is unreachable in cron mode — the entry points for those are slash commands, which never trigger from `refresh.sh`.
 ```
 
 - [ ] **Step 19.2: Audit every "edit registry" branch in SKILL.md**
@@ -1406,12 +1443,14 @@ git commit -m "README: full install + commands + walkthrough + limitations"
 
 - [ ] **Step 25.1: Wipe state, run setup from scratch**
 
+In Claude Code, run `/needle-uninstall` and choose `y` to also delete the state directory. If state still exists for any reason, force-clean from the shell:
+
 ```bash
-bash plugin/commands/needle-uninstall.md  # via /needle-uninstall, choose to delete state
-rm -rf ~/.claude/move-the-needle  # if /needle-uninstall skipped state
+rm -rf ~/.claude/move-the-needle
+ls ~/Library/LaunchAgents/com.move-the-needle.morning.plist 2>&1   # expect: No such file
 ```
 
-Then walk through: `/needle-setup` → `/needle-add` (real project) → `/needle-add` (book draft) → `/needle` → `/needle-pick` → `/needle-update` → `/needle-status` → `/needle-why` → `/needle-uninstall`.
+Then walk through, in Claude Code: `/needle-setup` → `/needle-add` (real project) → `/needle-add` (book draft) → `/needle` → `/needle-pick` → `/needle-update` → `/needle-status` → `/needle-why` → `/needle-uninstall`.
 
 - [ ] **Step 25.2: Wait for the next cron fire (or kickstart manually)**
 
