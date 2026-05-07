@@ -61,3 +61,45 @@ That is the entire response. Do not add explanation. Do not wrap it in code fenc
    - `steps_remaining` = `steps_total − steps_done`
 
 Retain the parsed registry as an internal data structure in your reasoning context — do not write it to disk.
+
+## Score outcomes
+
+For each project, build a candidate list. An outcome is a **candidate** only if all are true:
+- `project.status == "active"`
+- `project.weight > 0`
+- `outcome.status ∈ {in-progress, planned}`
+- Outcome has at least one checkbox step OR a `due` date
+
+For each candidate, compute:
+
+    shipping_proximity = steps_done / max(steps_total, 1)
+    weight_factor      = weight / 3
+    status_factor      = 1.0 if status == "in-progress" else 0.7
+
+    score = shipping_proximity * weight_factor * status_factor
+
+**Score is unbounded — do not normalize.** With `weight=5`, full proximity, both bonuses (added later), and `deadline_bonus_max=0.40`, the maximum possible score is approximately 2.22. The `confidence_floor` (used by the fallback path) is a raw cutoff on this same scale.
+
+(Momentum and deadline bonuses arrive in Tasks 7–8. For now, set both to 0.)
+
+Pick the candidate with the highest `score`. If multiple are tied within `tiebreak_window` (from config), defer to Task 6's tiebreak logic — for now, pick alphabetically by project slug.
+
+If the candidate list is empty after filtering, fall through to the "No clean pick" output (Task 9).
+
+## Render the brief
+
+Output to stdout:
+
+```
+# Move the Needle — <YYYY-MM-DD today>
+
+**Today: <project-slug> — <outcome-title>**
+
+<rationale: 2–3 sentences from rationale_components, see Task 7.>
+
+Next:
+  · <first unchecked step>
+  · <second unchecked step (if exists)>
+```
+
+(Full rationale + runners-up format arrives in Tasks 7–8.)

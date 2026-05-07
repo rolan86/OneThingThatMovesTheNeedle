@@ -1,0 +1,9 @@
+# Move the Needle — 2026-05-07
+
+**Today: apex — OAuth flow live in production**
+
+2 of 5 steps done; weighted 3/5.
+
+Next:
+  · Error states UI
+  · E2E tests on staging
