@@ -85,9 +85,21 @@ score = shipping_proximity * weight_factor * status_factor
 
 (Momentum and deadline bonuses arrive in Tasks 7–8. For now, set both to 0.)
 
-Pick the candidate with the highest `score`. If multiple are tied within `tiebreak_window` (from config), defer to Task 6's tiebreak logic — for now, pick alphabetically by project slug.
+Pick the candidate with the highest `score`. If the top two scores are within `tiebreak_window`, apply the **Tiebreak** rules below.
 
 If the candidate list is empty after filtering, fall through to the "No clean pick" output (Task 9).
+
+## Tiebreak
+
+When the top two `score` values are within `tiebreak_window` (default `0.10`):
+1. Prefer the candidate with **fewer absolute `steps_remaining`**.
+2. Else, prefer the project with more recent activity:
+   - Code project: most recent commit timestamp (Task 7's momentum data).
+   - Non-code: latest `last_check_in`.
+3. Else, prefer the candidate whose project has a closer `due` (or any `due` at all).
+4. Else, alphabetical by project slug.
+
+Apply tiebreaks in order — each rule must produce a strict ordering before falling to the next.
 
 ## Render the brief
 
