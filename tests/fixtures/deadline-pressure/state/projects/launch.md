@@ -34,3 +34,5 @@ Score breakdown:
   pressure           = clamp(0.786, 0, 1) = 0.786
   deadline_bonus     = 0.786 × 0.40 ≈ 0.314
   score              = 0.25 + 0 + 0.314 = 0.564
+
+This fixture is date-locked to `today = 2026-05-07`. Re-running on a different date will produce a different `days_until_due` and a different score. (See Task 21/23 follow-up: the test harness needs a fixed-clock injection or relative-date generation.)

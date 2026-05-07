@@ -83,7 +83,7 @@ score = shipping_proximity * weight_factor * status_factor
 
 **Score is unbounded — do not normalize.** With `weight=5`, full proximity, both bonuses (added later), and `deadline_bonus_max=0.40`, the maximum possible score is approximately 2.22. The `confidence_floor` (used by the fallback path) is a raw cutoff on this same scale.
 
-(`momentum_bonus` is computed in the Live signals section below; `deadline_bonus` is computed in the Deadline bonus section below. Both are additive.)
+Both `momentum_bonus` and `deadline_bonus` are added to `score`; full canonical formula is at the end of the **Deadline bonus** section below.
 
 ## Live signals (momentum)
 
@@ -108,19 +108,21 @@ For each candidate outcome:
 
   ```text
   raw_pressure   = (deadline_window_days - days_until_due) / deadline_window_days
-  pressure       = min(1.0, max(0, raw_pressure))   # clamp to [0, 1]; overdue caps at 1
+  pressure       = min(1.0, max(0, raw_pressure))   # clamp to [0, 1]; far-future floors at 0, overdue caps at 1
   deadline_bonus = pressure * deadline_bonus_max
   ```
 
   Where `deadline_window_days` and `deadline_bonus_max` come from config (defaults 14 and 0.40).
 
-`days_until_due` = (`due` date - today's date) in calendar days. Positive means future, negative means overdue. Clamping at 1 means a 3-days-overdue outcome and a 30-days-overdue outcome get the same bonus (the configured max).
+`days_until_due` = (`due` date - today's date) in calendar days. Compute as an integer (floor toward zero if a fractional value appears — e.g. if dates are coerced into datetimes with timezones). Positive means future, negative means overdue. Clamping at 1 means a 3-days-overdue outcome and a 30-days-overdue outcome get the same bonus (the configured max).
 
 Add `deadline_bonus` to the score (additive, alongside `momentum_bonus`). The full score formula is:
 
 ```text
 score = (shipping_proximity × weight_factor × status_factor) + momentum_bonus + deadline_bonus
 ```
+
+Task 10's `imminent_deadline` rationale flag fires when `pressure > 0` — i.e. the outcome is inside `deadline_window_days` and contributing to the score.
 
 After scores are computed, pick the candidate with the highest `score`. If the top two scores are within `tiebreak_window`, apply the **Tiebreak** rules below. If the candidate list is empty after filtering, fall through to the "No clean pick" output (Task 9).
 
