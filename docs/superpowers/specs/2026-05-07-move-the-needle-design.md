@@ -204,6 +204,8 @@ Anything freeform.
 
 ### 5.2 Outcome syntax
 
+The engine only parses outcomes under the `## Current outcomes` heading. Items under `## Archived` are ignored for ranking purposes — they exist for the user's reference and audit trail only.
+
 An **outcome** is recognized by the engine as:
 - A list item under `## Current outcomes`
 - Whose label is **bold-wrapped** (`**...**`)
@@ -261,12 +263,22 @@ shipping_proximity = steps_done / max(steps_total, 1)
 weight_factor      = weight / 3
 status_factor      = 1.0 if in-progress else 0.7
 momentum_bonus     = 0.15 if has_recent_activity else 0
-deadline_bonus     = max(0, (14 - days_until_due) / 14) * 0.40 if due else 0
+
+if due:
+  raw_pressure   = (deadline_window_days - days_until_due) / deadline_window_days
+  pressure       = min(1.0, max(0, raw_pressure))     # clamp to [0, 1]; overdue caps at 1
+  deadline_bonus = pressure * deadline_bonus_max
+else:
+  deadline_bonus = 0
 
 score = shipping_proximity * weight_factor * status_factor
         + momentum_bonus
         + deadline_bonus
 ```
+
+**Note on score scale.** `score` is a raw, unbounded number — not a normalized 0–1 confidence. With `weight=5`, full proximity, both bonuses, and `deadline_bonus_max=0.40`, the maximum possible score is `(1.0 × 5/3 × 1.0) + 0.15 + 0.40 = 2.22`. The `confidence_floor` (default `0.40`) in §6.5 is a raw-score cutoff on this same scale, intentionally — implementers should not normalize.
+
+**Note on overdue outcomes.** Clamping `pressure` to a max of `1.0` means an outcome 0 days from due gets the full `deadline_bonus_max`, and so does an outcome 30 days overdue — the bonus does not escalate beyond the configured max. Severely overdue items still surface via momentum and proximity; the deadline bonus alone shouldn't override an outcome that's structurally further from done.
 
 `has_recent_activity`:
 - **Code project**: `git log --since=7.days` returns ≥1 commit in `project.root`
@@ -379,6 +391,8 @@ The engine recognizes a bounded set of edits, never more than one per conversati
 
 ### 7.5 Hard guardrails
 
+In this section, **"registry file"** means a project file at `~/.claude/move-the-needle/projects/*.md`. State files like `today.md` and `overrides.jsonl` are *not* registry files — the engine writes those freely as part of normal operation (cron writes `today.md`, `/needle-pick` appends to `overrides.jsonl` before any conversation begins).
+
 The engine never:
 - Edits a registry file without explicit user `y` confirmation.
 - Decreases a weight to 0 (pause is `/needle-update` territory only).
@@ -446,14 +460,29 @@ The engine, when invoked non-interactively (i.e. by `refresh.sh`), **must not** 
 
 Rationale: a cron that can edit user data while the user sleeps is a cron that can corrupt user data while the user sleeps. Strict read-only at cron-time means every state change has a human in the loop.
 
-### 8.4 Cache logic in `/needle`
+### 8.4 `today.md` schema
+
+Every `today.md` written by the engine (whether from cron or from a live `/needle`) starts with this exact two-line header:
+
+```markdown
+# Move the Needle — YYYY-MM-DD
+
+**Today: <project-slug> — <outcome-title>**
+
+...rest of brief-with-reasoning...
+```
+
+The first heading line is canonical for cache freshness checks — the date is parsed from `# Move the Needle — `. Any other content before that line is treated as a corrupt cache and triggers recompute.
+
+### 8.5 Cache logic in `/needle`
 
 ```
 1. If ~/.claude/move-the-needle/today.md exists:
-   a. Parse the date header.
-   b. If header date == today AND file mtime within briefing_ttl_hours:
+   a. Read the first non-empty line.
+   b. If it matches `# Move the Needle — YYYY-MM-DD`, parse the date.
+   c. If header date == today AND file mtime within briefing_ttl_hours:
       → display the cached file. Exit.
-2. Otherwise:
+2. Otherwise (no file, malformed header, stale date, or mtime past TTL):
    a. Invoke the needle-engine skill.
    b. Engine computes live, renders the brief, writes today.md.
    c. Display the result.
@@ -461,7 +490,7 @@ Rationale: a cron that can edit user data while the user sleeps is a cron that c
 
 Cache invalidation: `/needle-update` and `/needle-pick`, on successful completion, delete `today.md`. The next `/needle` is forced live.
 
-### 8.5 Missed runs
+### 8.6 Missed runs
 
 If the laptop is closed at the scheduled time, launchd does **not** retry — the morning briefing is simply absent. `/needle` recomputes live when next invoked. (Linux v2 will use `Persistent=true` on systemd timers to retry missed runs; Windows v2 will use Task Scheduler's start-on-wake option.)
 
@@ -478,11 +507,11 @@ Failure modes, in priority order:
 - **System**: exit 0, no error log.
 
 ### 9.3 Project file has malformed YAML frontmatter
-- **User sees** (in briefing): `"⚠ apex.md: invalid frontmatter — skipping for today's pick. Fix the file or run /needle-update apex."`
+- **User sees** (in briefing): `"[!] apex.md: invalid frontmatter — skipping for today's pick. Fix the file or run /needle-update apex."`
 - **System**: engine catches the parse error, includes the project in the rendered brief's "errors" list, continues scoring other projects.
 
 ### 9.4 Project `root` path no longer exists
-- **User sees**: `"⚠ apex: root path /Users/.../APEX no longer exists. Treating as non-code (no git signals). Run /needle-update apex to fix."`
+- **User sees**: `"[!] apex: root path /Users/.../APEX no longer exists. Treating as non-code (no git signals). Run /needle-update apex to fix."`
 - **System**: sets `momentum = false` for that project, continues.
 
 ### 9.5 `git log` fails (not a repo, permissions)
