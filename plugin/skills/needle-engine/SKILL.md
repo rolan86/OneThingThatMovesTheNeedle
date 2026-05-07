@@ -83,7 +83,7 @@ score = shipping_proximity * weight_factor * status_factor
 
 **Score is unbounded — do not normalize.** With `weight=5`, full proximity, both bonuses (added later), and `deadline_bonus_max=0.40`, the maximum possible score is approximately 2.22. The `confidence_floor` (used by the fallback path) is a raw cutoff on this same scale.
 
-(Deadline bonus arrives in Task 8. For now, set `deadline_bonus` to 0; `momentum_bonus` is computed in the Live signals section below.)
+(`momentum_bonus` is computed in the Live signals section below; `deadline_bonus` is computed in the Deadline bonus section below. Both are additive.)
 
 ## Live signals (momentum)
 
@@ -98,13 +98,29 @@ For each project, determine `has_recent_activity`:
 momentum_bonus = 0.15 if has_recent_activity else 0
 ```
 
-Add `momentum_bonus` to the base score. The full formula is:
+Compute momentum for all projects before scoring any of them, so that the bonus is consistently available when the score formula runs.
+
+## Deadline bonus
+
+For each candidate outcome:
+- If `due` is not set: `deadline_bonus = 0`.
+- If `due` is set:
+
+  ```text
+  raw_pressure   = (deadline_window_days - days_until_due) / deadline_window_days
+  pressure       = min(1.0, max(0, raw_pressure))   # clamp to [0, 1]; overdue caps at 1
+  deadline_bonus = pressure * deadline_bonus_max
+  ```
+
+  Where `deadline_window_days` and `deadline_bonus_max` come from config (defaults 14 and 0.40).
+
+`days_until_due` = (`due` date - today's date) in calendar days. Positive means future, negative means overdue. Clamping at 1 means a 3-days-overdue outcome and a 30-days-overdue outcome get the same bonus (the configured max).
+
+Add `deadline_bonus` to the score (additive, alongside `momentum_bonus`). The full score formula is:
 
 ```text
-score = (shipping_proximity × weight_factor × status_factor) + momentum_bonus
+score = (shipping_proximity × weight_factor × status_factor) + momentum_bonus + deadline_bonus
 ```
-
-Compute momentum for all projects before scoring any of them, so that the bonus is consistently available when the score formula runs.
 
 After scores are computed, pick the candidate with the highest `score`. If the top two scores are within `tiebreak_window`, apply the **Tiebreak** rules below. If the candidate list is empty after filtering, fall through to the "No clean pick" output (Task 9).
 

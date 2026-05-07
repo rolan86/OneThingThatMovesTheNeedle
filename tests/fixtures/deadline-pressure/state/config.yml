@@ -1,0 +1,15 @@
+ranking:
+  tiebreak_window: 0.10
+  momentum_bonus: 0.15
+  deadline_window_days: 14
+  deadline_bonus_max: 0.40
+  confidence_floor: 0.40
+  status_factor_planned: 0.7
+freshness:
+  briefing_ttl_hours: 12
+  stale_check_in_days: 14
+discovery:
+  projects_root: /tmp/test-projects-deadline
+schedule:
+  hour: 7
+  minute: 0
