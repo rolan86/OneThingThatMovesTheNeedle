@@ -59,6 +59,7 @@ That is the entire response. Do not add explanation. Do not wrap it in code fenc
    - `steps_total` = count of nested checkbox lines
    - `steps_done` = count of nested checkboxes marked `[x]`
    - `steps_remaining` = `steps_total − steps_done`
+   - `due` = the ISO-8601 date string (`YYYY-MM-DD`) parsed from the parenthetical's `due <date>` segment, or `null` if no `due` segment is present
 
 Retain the parsed registry as an internal data structure in your reasoning context — do not write it to disk.
 
@@ -72,11 +73,13 @@ For each project, build a candidate list. An outcome is a **candidate** only if 
 
 For each candidate, compute:
 
-    shipping_proximity = steps_done / max(steps_total, 1)
-    weight_factor      = weight / 3
-    status_factor      = 1.0 if status == "in-progress" else 0.7
+```text
+shipping_proximity = steps_done / max(steps_total, 1)
+weight_factor      = weight / 3
+status_factor      = 1.0 if status == "in-progress" else 0.7
 
-    score = shipping_proximity * weight_factor * status_factor
+score = shipping_proximity * weight_factor * status_factor
+```
 
 **Score is unbounded — do not normalize.** With `weight=5`, full proximity, both bonuses (added later), and `deadline_bonus_max=0.40`, the maximum possible score is approximately 2.22. The `confidence_floor` (used by the fallback path) is a raw cutoff on this same scale.
 
