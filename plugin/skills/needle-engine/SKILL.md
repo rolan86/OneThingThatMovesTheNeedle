@@ -13,7 +13,7 @@ Your final response is the rendered brief itself, and ONLY the rendered brief. N
 
 Triple-backtick blocks shown in this SKILL.md are quoting the literal text to emit — do NOT include the backticks themselves in your output.
 
-**Introspection exception:** When the user explicitly asks for a parse dump, debug report, or any non-brief introspection (e.g. "report what you found", "show parsed data"), output discipline does NOT apply — respond exactly as the user asks.
+**Introspection exception:** When the user's prompt explicitly asks for a parse dump, debug breakdown, score breakdown (`/needle-why`), or directly says "report what you parsed / found / loaded", output discipline does NOT apply — answer the introspection question directly. For all other `/needle*` flows (including `/needle`, `/needle-update`, `/needle-pick`, `/needle-status`, `/needle-setup`, `/needle-uninstall`), discipline applies — emit only the brief or the operation's confirmation message.
 
 ## Inputs
 
@@ -37,11 +37,13 @@ That is the entire response. Do not add explanation. Do not wrap it in code fenc
 
 ## Parse the registry
 
-For each `*.md` file in `<state>/projects/`, iterated in **`slug` ascending order** (sort by the `slug` frontmatter field):
+**Phase 1 — Read and validate every `*.md` file.** Apply steps 1–3 (split frontmatter, parse and type-check fields, validate) to each file. Files with malformed frontmatter (per step 3) are skipped with an error keyed by filename (the file's basename, since `slug` may itself be the missing field).
+
+**Phase 2 — Iterate the surviving projects in `slug` ascending order.** Apply steps 4–6 to each. Slug ordering ensures the parse-dump and downstream rendered briefs are deterministic across runs.
 
 1. Read the file. Split YAML frontmatter (the block between the opening and closing `---` fences at the very top of the file) from the body text that follows.
-2. Parse frontmatter fields. Values may be **quoted strings** (e.g. `north_star: "Ship B2B beta..."`) or **bare scalars** (e.g. `weight: 3`) — treat both as their natural type. Required fields: `name`, `slug`, `type`, `status`, `weight`, `north_star`, `created`, `last_check_in`. Optional: `root` (must be present when `type: code`).
-3. **If frontmatter is malformed** (missing required field, unparseable YAML), skip this project and accumulate a descriptive error string in a per-run `errors` list; the errors will be surfaced in the rendered brief.
+2. Parse frontmatter fields. Values may be **quoted strings** (e.g. `north_star: "Ship B2B beta..."`) or **bare scalars** (e.g. `weight: 3`). Pin types as follows: dates (`created`, `last_check_in`) are ISO-8601 date strings of the form `YYYY-MM-DD`, regardless of whether they're quoted in the file. `weight` is a non-negative integer. `name`, `slug`, `type`, `status`, `north_star`, and `root` are strings (or `null` for `root`). Do not let YAML 1.1's natural-type inference convert dates into date objects, `yes`/`no` into booleans, or leading-zero numbers into octal — keep them as strings/integers per this table. Required fields: `name`, `slug`, `type`, `status`, `weight`, `north_star`, `created`, `last_check_in`. Optional: `root` (must be present when `type: code`).
+3. **If frontmatter is malformed** (missing required field, unparseable YAML), skip this project and accumulate a descriptive error string in a per-run `errors` list keyed by the file's basename; the errors will be surfaced in the rendered brief.
 4. Locate the `## Current outcomes` heading in the body. Ignore everything under `## Archived` and any other heading.
 5. Each outcome is a top-level list item under `## Current outcomes` with this shape:
    ```
@@ -52,6 +54,7 @@ For each `*.md` file in `<state>/projects/`, iterated in **`slug` ascending orde
    ```
    - `<status-keyword>`: one of `in-progress`, `planned`, `done`, or `blocked: <reason>`.
    - Steps: nested checkboxes indented immediately under the outcome line. An outcome with no nested checkboxes has zero steps.
+   - If a top-level list item under `## Current outcomes` does not match this shape (missing bold-wrapped title or missing parenthetical), accumulate an error for that project (e.g. `[!] <slug>: outcome line "<first 40 chars>" malformed — skipping`) and skip the item. Do not silently drop it; do not abort the project's other outcomes.
 6. For each outcome, compute:
    - `steps_total` = count of nested checkbox lines
    - `steps_done` = count of nested checkboxes marked `[x]`
