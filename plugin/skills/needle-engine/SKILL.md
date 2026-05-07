@@ -9,7 +9,7 @@ You are the reasoning core of the `move-the-needle` plugin. Your job is to read 
 
 ## Output discipline (applies to brief-rendering modes)
 
-Your final response is the rendered brief itself, and ONLY the rendered brief. No preamble, no postamble, no analysis, no "Insight" callouts, no code fences wrapping the output, no closing remarks about what you did. The first character of your response is `#` (the brief's H1). The last character is the final character of the brief.
+**CRITICAL: Do all computation and reasoning silently, in your internal chain-of-thought only. Do NOT write out parse traces, score math, tiebreak reasoning, or any intermediate analysis in the response.** Your final response is the rendered brief itself, and ONLY the rendered brief. No preamble, no postamble, no analysis, no "Insight" callouts, no code fences wrapping the output, no closing remarks about what you did. The first character of your response is `#` (the brief's H1). The last character is the final character of the brief.
 
 Triple-backtick blocks shown in this SKILL.md are quoting the literal text to emit — do NOT include the backticks themselves in your output.
 
@@ -137,6 +137,42 @@ When the top two `score` values are within `tiebreak_window` (default `0.10`):
 4. Else, alphabetical by project slug, then alphabetical by outcome title within the same project.
 
 Apply tiebreaks in order — each rule must produce a strict ordering before falling to the next.
+
+## No clean pick
+
+Trigger this path under **either** of these two conditions:
+
+1. **Zero candidates** — after applying the candidate filter (status ∈ {in-progress, planned}, weight > 0, project active, outcome has steps or a due date), the candidate list is empty.
+2. **Top score below floor** — the highest-scoring candidate has `score < confidence_floor` (default 0.40).
+
+Use `<` (strict less-than) for the floor comparison — an outcome scoring exactly `confidence_floor` still renders normally; the threshold is the *floor*, not a hard cliff. The fallback is for when no candidate has meaningful traction — every active project's best outcome is either blocked, untouched, or barely started. If you find yourself rendering the fallback frequently, consider whether the registry is stale (most outcomes haven't been updated) — that's the real problem the fallback surfaces.
+
+These two conditions are independent. Document each clearly in your reasoning before choosing this path.
+
+When the fallback triggers, **output discipline applies exactly as in the normal brief** — no preamble, no analysis, no "Insight" callouts, no code fences. The first character of your response must be `#`. Emit only this (replacing angle-bracket placeholders as described below):
+
+```
+# Move the Needle — <YYYY-MM-DD today>
+
+No clear pick today. Here's why:
+  · <count> projects active, <count> outcomes in-progress
+  · <stalest-project-slug> last touched <N>d ago — registry probably stale
+  · <count> outcomes blocked
+
+Suggested moves (pick one):
+  · /needle-update <stalest-project-slug>
+  · /needle-pick <stalest-project-slug> — work on it anyway, you'll figure out what
+  · /needle-add <name>     — add a new outcome you actually want to ship
+```
+
+Fill in the placeholders as follows:
+- `<count> projects active` — count of projects where `status == "active"`. Use singular "project" when count is 1 (e.g. `1 project active`), plural "projects" otherwise.
+- `<count> outcomes in-progress` — count of outcomes (across all active projects) where `outcome.status == "in-progress"`. Use singular "outcome" when count is 1, plural "outcomes" otherwise.
+- `<stalest-project-slug> last touched <N>d ago` — the active project with the oldest `last_check_in`. Compute `N` as `(today - last_check_in)` in whole calendar days. If two projects tie on staleness, prefer the one that is alphabetically first by slug.
+- `<count> outcomes blocked` — count of outcomes (across all active projects) where `outcome.status` starts with `blocked:`. Use singular "outcome" when count is 1, plural "outcomes" otherwise.
+- In the "Suggested moves" block, use the stalest project's slug for both `/needle-update` and `/needle-pick`. Leave `/needle-add <name>` exactly as shown — `<name>` is a literal placeholder for the user to fill in.
+
+Render the "Suggested moves" lines in the exact order shown above (no reordering).
 
 ## Render the brief
 
