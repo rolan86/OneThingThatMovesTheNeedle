@@ -140,6 +140,8 @@ Apply tiebreaks in order — each rule must produce a strict ordering before fal
 
 ## No clean pick
 
+If neither trigger below fires, skip this section and proceed to **Render the brief**.
+
 Trigger this path under **either** of these two conditions:
 
 1. **Zero candidates** — after applying the candidate filter (status ∈ {in-progress, planned}, weight > 0, project active, outcome has steps or a due date), the candidate list is empty.
@@ -168,7 +170,12 @@ Suggested moves (pick one):
 Fill in the placeholders as follows:
 - `<count> projects active` — count of projects where `status == "active"`. Use singular "project" when count is 1 (e.g. `1 project active`), plural "projects" otherwise.
 - `<count> outcomes in-progress` — count of outcomes (across all active projects) where `outcome.status == "in-progress"`. Use singular "outcome" when count is 1, plural "outcomes" otherwise.
-- `<stalest-project-slug> last touched <N>d ago` — the active project with the oldest `last_check_in`. Compute `N` as `(today - last_check_in)` in whole calendar days. If two projects tie on staleness, prefer the one that is alphabetically first by slug.
+- `<stalest-project-slug> last touched <N>d ago` — **Stalest-project derivation:**
+  - For code projects (`type: code`, `root` set): use `max(last_check_in, last_commit_date)` where `last_commit_date` comes from `git -C <root> log --since=14.days --pretty=format:"%cs" -1` (or 0 days if git fails or no recent commit). The rationale: a code project with fresh commits but no `/needle-update` is "registry-stale," but the staleness signal should be softer than for a project with neither.
+  - For non-code projects (`root: null`): use `last_check_in` directly.
+  - "Stalest" = oldest of these per-project staleness anchors. Compute `N` as `(today - staleness_anchor)` in whole calendar days.
+  - Tiebreak among equally stale projects: alphabetical by slug.
+  - **Edge case:** if there are zero active projects (e.g., all paused or weight=0), omit the `· <slug> last touched <N>d ago` line entirely; render only the active/in-progress count and the suggested-moves block. (The fallback's purpose is still to nudge the user toward `/needle-add` or unpausing.)
 - `<count> outcomes blocked` — count of outcomes (across all active projects) where `outcome.status` starts with `blocked:`. Use singular "outcome" when count is 1, plural "outcomes" otherwise.
 - In the "Suggested moves" block, use the stalest project's slug for both `/needle-update` and `/needle-pick`. Leave `/needle-add <name>` exactly as shown — `<name>` is a literal placeholder for the user to fill in.
 
