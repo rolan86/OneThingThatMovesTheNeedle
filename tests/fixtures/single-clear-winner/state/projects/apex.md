@@ -1,6 +1,7 @@
 ---
 name: APEX
 slug: apex
+# NOTE: developer-machine-only path; v1 limitation. Substitute manually if running on another machine.
 root: /Users/merryldmello/Desktop/Projects/OneThingThatMovesTheNeedle
 type: code
 status: active

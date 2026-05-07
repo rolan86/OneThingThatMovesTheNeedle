@@ -87,10 +87,12 @@ score = shipping_proximity * weight_factor * status_factor
 
 ## Live signals (momentum)
 
+**Note for cron invocation:** This section uses the Bash tool (for `git log`). When the engine is invoked via `claude -p` from `refresh.sh` (Task 16), the invocation must include `--allowed-tools Bash` (or equivalent CLI flag) so the engine can run shell commands without an interactive permission prompt. Otherwise momentum bonus will silently be 0 in cron-generated briefs.
+
 For each project, determine `has_recent_activity`:
 
-- **Code project** (`type: code`, `root` set): use the Bash tool to run `git -C <root> log --since=7.days --pretty=oneline`. If the output is non-empty, `has_recent_activity = true`. If the command fails (non-zero exit — e.g. not a repo, path doesn't exist, permission error), set `has_recent_activity = false` and append a warning to the run's `errors` list (e.g. `[!] apex: root path not a git repo — treating as non-code for momentum`).
-- **Non-code project** (`root: null`): `has_recent_activity = (today − last_check_in) <= 7 days`. "Today" is the date the engine is running. Compute the difference as calendar days (not seconds).
+- **Code project** (`type: code`, `root` set): use the Bash tool to run `git -C <root> log --since=7.days --pretty=oneline`. (`--since=7.days` is git's approxidate syntax — equivalent to `'7 days ago'`. Do not modify; this exact form is canonical for this skill.) If the output is non-empty, `has_recent_activity = true`. If the command fails (non-zero exit — e.g. not a repo, path doesn't exist, permission error), set `has_recent_activity = false` (no momentum bonus) and append a warning to the run's `errors` list, e.g. `[!] apex: root path /path/to/x is not a git repo — momentum_bonus = 0`. Do NOT fall back to the non-code formula — a code project that lost its repo is a configuration problem the user needs to know about, not silently substitute.
+- **Non-code project** (`root: null`): `has_recent_activity = (today - last_check_in) <= 7 days`. "Today" is the date the engine is running. Compute the difference as calendar days (not seconds).
 
 ```text
 momentum_bonus = 0.15 if has_recent_activity else 0
