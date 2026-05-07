@@ -970,6 +970,8 @@ Read `<state>/overrides.jsonl`. For each line in the last 7 days, increment a co
 - **In `/needle-status`**: always include the drift line whenever a pattern is detected, regardless of day.
 
 This deliberately matches spec §7.3's "Sunday's `/needle` invocation, or first run after Sunday" semantics: the cron fires at 7am Sunday and writes today.md with the drift line. If the user runs `/needle` later Sunday, it cache-hits and shows the same line. If the user runs `/needle` Monday morning before any new computation, today.md still has Sunday's date — cache invalidates by date mismatch, the engine recomputes with Monday's date and (per the rule above) does NOT include drift. That's the desired "fires once per Sunday" behavior. **No `.last-drift-shown` file is needed.**
+
+**Edge case — laptop closed all Sunday:** if the cron misses Sunday entirely (laptop offline at the scheduled time, no retry per spec §8.6), the drift line for that week never gets baked into today.md. The user can still surface it any time via `/needle-status` (which always shows drift when present) — that's the backstop.
 ```
 
 - [ ] **Step 14.2: Build the drift-pattern fixture**
@@ -1260,6 +1262,8 @@ This token is emitted verbatim by `scheduler/macos/refresh.sh` (see spec §8.2 /
 | `<state>/config.yml` | yes, only via `/needle-setup` | **NEVER** |
 
 In **cron mode**, the engine MUST limit its writes to `<state>/today.md`. Any branch that proposes a registry edit (Update flow, Override flow) is unreachable in cron mode — the entry points for those are slash commands, which never trigger from `refresh.sh`.
+
+**Defensive guard:** if a future change ever causes the engine to attempt a write to any path NOT in the cron column of the table during cron mode, the engine MUST abort that write, log a one-line violation marker (`[!] cron-mode write violation: <path>`) to stdout (which lands in `<state>/logs/refresh-*.log`), and continue with the rest of the briefing. Never silently skip — the log entry is how the human sees the breach.
 ```
 
 - [ ] **Step 19.2: Audit every "edit registry" branch in SKILL.md**
