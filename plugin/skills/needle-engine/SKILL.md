@@ -94,10 +94,10 @@ If the candidate list is empty after filtering, fall through to the "No clean pi
 When the top two `score` values are within `tiebreak_window` (default `0.10`):
 1. Prefer the candidate with **fewer absolute `steps_remaining`**.
 2. Else, prefer the project with more recent activity:
-   - Code project: most recent commit timestamp (Task 7's momentum data).
+   - Code project: most recent commit timestamp from `git log --since=7.days` (introduced by Task 7). Until Task 7 lands, fall back to `last_check_in`.
    - Non-code: latest `last_check_in`.
 3. Else, prefer the candidate whose project has a closer `due` (or any `due` at all).
-4. Else, alphabetical by project slug.
+4. Else, alphabetical by project slug, then alphabetical by outcome title within the same project.
 
 Apply tiebreaks in order — each rule must produce a strict ordering before falling to the next.
 
