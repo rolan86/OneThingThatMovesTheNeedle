@@ -2,7 +2,7 @@
 
 **Today: apex — OAuth flow live in production**
 
-2 of 5 steps done; weighted 3/5.
+2 of 5 steps done; weighted 3/5; you moved on this in the last week.
 
 Next:
   · Error states UI

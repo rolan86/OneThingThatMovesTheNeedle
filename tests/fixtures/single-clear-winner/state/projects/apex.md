@@ -1,7 +1,7 @@
 ---
 name: APEX
 slug: apex
-root: /tmp/test-projects/apex
+root: /Users/merryldmello/Desktop/Projects/OneThingThatMovesTheNeedle
 type: code
 status: active
 weight: 3

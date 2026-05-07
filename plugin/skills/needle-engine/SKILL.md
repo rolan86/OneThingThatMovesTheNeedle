@@ -83,18 +83,35 @@ score = shipping_proximity * weight_factor * status_factor
 
 **Score is unbounded — do not normalize.** With `weight=5`, full proximity, both bonuses (added later), and `deadline_bonus_max=0.40`, the maximum possible score is approximately 2.22. The `confidence_floor` (used by the fallback path) is a raw cutoff on this same scale.
 
-(Momentum and deadline bonuses arrive in Tasks 7–8. For now, set both to 0.)
+(Deadline bonus arrives in Task 8. For now, set `deadline_bonus` to 0; `momentum_bonus` is computed in the Live signals section below.)
 
-Pick the candidate with the highest `score`. If the top two scores are within `tiebreak_window`, apply the **Tiebreak** rules below.
+## Live signals (momentum)
 
-If the candidate list is empty after filtering, fall through to the "No clean pick" output (Task 9).
+For each project, determine `has_recent_activity`:
+
+- **Code project** (`type: code`, `root` set): use the Bash tool to run `git -C <root> log --since=7.days --pretty=oneline`. If the output is non-empty, `has_recent_activity = true`. If the command fails (non-zero exit — e.g. not a repo, path doesn't exist, permission error), set `has_recent_activity = false` and append a warning to the run's `errors` list (e.g. `[!] apex: root path not a git repo — treating as non-code for momentum`).
+- **Non-code project** (`root: null`): `has_recent_activity = (today − last_check_in) <= 7 days`. "Today" is the date the engine is running. Compute the difference as calendar days (not seconds).
+
+```text
+momentum_bonus = 0.15 if has_recent_activity else 0
+```
+
+Add `momentum_bonus` to the base score. The full formula is:
+
+```text
+score = (shipping_proximity × weight_factor × status_factor) + momentum_bonus
+```
+
+Compute momentum for all projects before scoring any of them, so that the bonus is consistently available when the score formula runs.
+
+After scores are computed, pick the candidate with the highest `score`. If the top two scores are within `tiebreak_window`, apply the **Tiebreak** rules below. If the candidate list is empty after filtering, fall through to the "No clean pick" output (Task 9).
 
 ## Tiebreak
 
 When the top two `score` values are within `tiebreak_window` (default `0.10`):
 1. Prefer the candidate with **fewer absolute `steps_remaining`**.
 2. Else, prefer the project with more recent activity:
-   - Code project: most recent commit timestamp from `git log --since=7.days` (introduced by Task 7). Until Task 7 lands, fall back to `last_check_in`.
+   - Code project: most recent commit timestamp from `git -C <root> log --since=7.days --pretty=format:"%at" -1` (use the Bash tool). If the project has no commits in the last 7 days or git fails, fall back to `last_check_in`.
    - Non-code: latest `last_check_in`.
 3. Else, prefer the candidate whose project has a closer `due` (or any `due` at all).
 4. Else, alphabetical by project slug, then alphabetical by outcome title within the same project.
