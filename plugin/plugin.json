@@ -1,0 +1,6 @@
+{
+  "name": "move-the-needle",
+  "version": "0.1.0",
+  "description": "Identifies the one outcome across all your projects that moves the needle most today. Provides /needle, /needle-add, /needle-update, /needle-pick, /needle-status, /needle-why, /needle-setup, and /needle-uninstall. Ranks outcomes by closeness to shipping with momentum and deadline bonuses. macOS only in v1.",
+  "platforms": ["darwin"]
+}

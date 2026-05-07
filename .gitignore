@@ -1,1 +1,4 @@
 .worktrees/
+.DS_Store
+tests/fixtures/*/actual.md
+*.log
