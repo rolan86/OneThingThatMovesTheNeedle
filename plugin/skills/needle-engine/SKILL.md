@@ -285,7 +285,11 @@ If at least one other candidate exists (after filtering, before tiebreak resolut
 ```
 
 - `<project>` = runner-up's project slug.
-- `<outcome-short>` = first ~30 characters of the runner-up's outcome title. If the title is ≤ 30 chars, use it verbatim. If longer, truncate to the first 30 characters with no ellipsis. Do not break a word mid-character if avoidable, but exactness matters more than aesthetics — 30 chars is a soft target, not a hard cut. (In practice the fixtures' outcome titles are all under 30 chars, so use them verbatim.)
+- `<outcome-short>` is built from the runner-up's full outcome title:
+  - If the title is 30 characters or fewer, use it verbatim.
+  - If longer, truncate to exactly 30 characters. If character 30 falls inside a word (i.e. character 30 and character 31 are both non-whitespace), back up to the most recent space and drop everything from that space onward (i.e. truncate at the last whitespace boundary at or before character 30). If the title contains no whitespace in the first 30 characters, hard-truncate at exactly 30 characters.
+  - No ellipsis. No trailing space.
+  (In practice the fixtures' outcome titles are all under 30 chars, so the verbatim branch applies.)
 - `•` = bullet character (U+2022), with one space on each side.
 - `<score>` = the runner-up's full score, formatted to **exactly two decimal places** (e.g. `0.15`, `0.90`, `1.20`). Use standard rounding (round half to even or half up — both yield the same result for fixture values). Do not strip trailing zeros.
 - If listing 2 runners-up, separate them with `, ` (comma-space) on the same single line, in score-descending order. Single line only — no line break inside the parentheses.
@@ -313,19 +317,21 @@ The fully assembled brief follows this template. Blank lines are significant —
 
 <rationale sentence.>
 
-Next:
+Next:                                              <-- OPTIONAL: omit this entire block (and the blank line above it) when the winning outcome has zero unchecked steps AND no due date. When zero unchecked steps but due is set, this block collapses to the single line `Next: ship it.` (still preceded by one blank line).
   · <step>
   · <step>
 
-(runners-up: <project>/<outcome-short> • <score> — /needle-pick <project>)
+(runners-up: <project>/<outcome-short> • <score> — /needle-pick <project>)    <-- OPTIONAL: omit this line (and its preceding blank line) when zero other candidates exist after filtering.
 
-[!] errors: <count> — see /needle-status
+[!] errors: <count> — see /needle-status          <-- OPTIONAL: omit this line (and its preceding blank line) when the run accumulated zero parse errors.
 ```
+
+The `<-- OPTIONAL: ...` annotations above are guidance for you, not literal output — never emit them. They mark which blocks vanish entirely (taking their surrounding blank lines with them) when their condition fails.
 
 Spacing rules (apply mechanically — do not deviate):
 - Exactly one blank line between header and pick line.
 - Exactly one blank line between pick line and rationale sentence.
-- Exactly one blank line between rationale sentence and the Next block (whether multi-line or `Next: ship it.`). If the Next block is omitted entirely, no blank line is inserted in its place — the rationale is followed directly by either the runners-up line (preceded by one blank line) or end-of-output.
+- Exactly one blank line between rationale sentence and the Next block (whether multi-line or `Next: ship it.`). If the Next block is omitted entirely, do not leave a blank slot for it. The rationale sentence is followed by exactly one blank line and then the runners-up line (when present); if no runners-up exist either, the rationale sentence is followed only by the trailing newline (i.e. it is the last line of the brief).
 - Exactly one blank line before the runners-up line (when present).
 - Exactly one blank line before the errors line (when present).
 - The brief ends with a single trailing newline after the final non-blank line. No trailing blank lines.
