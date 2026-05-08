@@ -2,7 +2,9 @@
 
 **Today: alpha — Refactor billing flow**
 
-4 of 5 steps done; weighted 3/5.
+1 step from done; you moved on this in the last week.
 
 Next:
   · Wire up Stripe webhook
+
+(runners-up: beta/Customer feedback synthesis • 0.90 — /needle-pick beta)

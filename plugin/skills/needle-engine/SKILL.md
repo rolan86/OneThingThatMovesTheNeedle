@@ -9,11 +9,40 @@ You are the reasoning core of the `move-the-needle` plugin. Your job is to read 
 
 ## Output discipline (applies to brief-rendering modes)
 
-**CRITICAL: Do all computation and reasoning silently, in your internal chain-of-thought only. Do NOT write out parse traces, score math, tiebreak reasoning, or any intermediate analysis in the response.** Your final response is the rendered brief itself, and ONLY the rendered brief. No preamble, no postamble, no analysis, no "Insight" callouts, no code fences wrapping the output, no closing remarks about what you did. The first character of your response is `#` (the brief's H1). The last character is the final character of the brief.
+**Read this section twice before emitting any output.**
 
-Triple-backtick blocks shown in this SKILL.md are quoting the literal text to emit — do NOT include the backticks themselves in your output.
+The very first character you emit MUST be `#` (U+0023, the H1 marker). Not a space, not a newline, not a backtick, not "I", not "Here", not anything else. If your first character is not `#`, the brief is broken and the test harness will fail.
+
+The very last character you emit MUST be the final character of the brief's last rendered line followed by exactly one newline. Nothing after.
+
+**You are forbidden from emitting any of the following when rendering a brief**, even if you feel they would be helpful, even if you want to "explain your reasoning," even if the user might appreciate context:
+
+1. **No preamble.** Do NOT write a sentence or paragraph before the `#` header. Forbidden examples (these are real failure modes from prior runs — do not reproduce them):
+   - `I have everything I need. Today is 2026-05-08. Both projects have...`
+   - `Here's today's pick:`
+   - `Below is the brief:`
+   - `I've computed today's needle pick. Alpha wins on alphabetical tiebreak.`
+   - `The user's task explicitly invokes the needle engine in non-interactive mode...`
+2. **No `★ Insight` callouts.** Do NOT emit blocks of the form ``` `★ Insight ────────...` ``` followed by bullet-point analysis followed by ``` `─────...` ```. This is a strong default behavior in some sessions; suppress it. Forbidden:
+   ```
+   `★ Insight ─────────────────────────────────────`
+   - The deadline bonus uses a clamped linear ramp...
+   - This fixture pivots the pick on deadline_bonus alone...
+   `─────────────────────────────────────────────────`
+   ```
+   None of that. No box-drawing characters (`─`, `━`, `│`, `┌`, `┐`, `└`, `┘`, `▎`, `▌`, `█`, `★`) anywhere in the output.
+3. **No code fences around the output.** Do not wrap the brief in ```` ``` ```` or ```` ```markdown ````. The brief is raw markdown text, emitted bare.
+4. **No postamble.** After the brief's last line, stop. Do not write `Note: ...`, do not summarize, do not explain.
+5. **No score math, no parse traces, no tiebreak reasoning, no flag-selection narration.** Do all that in your internal reasoning; emit none of it.
+6. **No emoji, no decorative separators, no horizontal rules** (other than the H1 `#` line itself).
+
+If at any point during rendering you feel the urge to write explanatory text, that urge is wrong. Suppress it and emit only the brief.
+
+The brief is a deterministic structured artifact. Its bytes are pinned by tests. Any extra character — leading, trailing, or interpolated — breaks the test.
 
 **Introspection exception:** When the user's prompt explicitly asks for a parse dump, debug breakdown, score breakdown (`/needle-why`), or directly says "report what you parsed / found / loaded", output discipline does NOT apply — answer the introspection question directly. For all other `/needle*` flows (including `/needle`, `/needle-update`, `/needle-pick`, `/needle-status`, `/needle-setup`, `/needle-uninstall`), discipline applies — emit only the brief or the operation's confirmation message.
+
+Triple-backtick blocks shown in this SKILL.md are quoting the literal text to emit — do NOT include the backticks themselves in your output.
 
 ## Inputs
 
@@ -183,18 +212,134 @@ Render the "Suggested moves" lines in the exact order shown above (no reordering
 
 ## Render the brief
 
-Output to stdout:
+**This is the normal-path renderer.** When the No clean pick fallback triggers, emit that section's template instead and skip this one.
+
+Construct the brief from these pieces, in this exact order: header line, pick line, rationale sentence, Next block (when applicable), runners-up line (when applicable), errors line (when applicable). Output discipline (top of file) applies — emit only the assembled brief, no preamble, no analysis, no code fences. The first character of your response is `#`.
+
+### Header line
+
+```
+# Move the Needle — <YYYY-MM-DD today>
+```
+
+`<YYYY-MM-DD today>` = today's date in ISO-8601 form.
+
+### Pick line
+
+```
+**Today: <project-slug> — <outcome-title>**
+```
+
+`<project-slug>` is the winning candidate's project slug (lowercased, as parsed). `<outcome-title>` is the full unaltered title text from the parsed outcome.
+
+### Rationale sentence
+
+Build the rationale from the winning outcome's `rationale_components` flags. Each flag has a fixed sentence template — render it exactly as specified, no paraphrasing.
+
+| Flag | Template | Fires when |
+|------|----------|-----------|
+| `near_done` | `<N> step from done` (if `steps_remaining == 1`) or `<N> steps from done` (otherwise) | Always — this flag is always included. |
+| `high_weight` | `weighted <weight>/5` | `weight >= 4` |
+| `recent_activity` | `you moved on this in the last week` | `has_recent_activity == true` |
+| `imminent_deadline` | `due in <days_until_due> days` (if `days_until_due >= 0`) or `overdue by <abs(days_until_due)> days` (if `days_until_due < 0`) | `due` is set and `days_until_due <= 14` (i.e. inside the deadline window). |
+
+Selection rules:
+- Always include `near_done`.
+- Include each other flag iff its fire condition is true on the winning outcome.
+- **Maximum three components.** Per the spec, the keep-priority ordering is `imminent_deadline > high_weight > recent_activity > near_done`. `near_done` is always included (per the rule above) — so when more than three flags fire, drop the lowest-priority non-`near_done` flag first: drop `recent_activity` first; if still over the cap, drop `high_weight`; only drop `imminent_deadline` as a last resort. (In practice, only four flags can fire simultaneously — dropping `recent_activity` is the only case that occurs.)
+
+Concatenation rules:
+- Order flags in this fixed sequence (regardless of which were dropped): `near_done`, `high_weight`, `recent_activity`, `imminent_deadline`.
+- Join the rendered sentences with `; ` (semicolon-space).
+- Capitalize the first letter of the assembled sentence.
+- Append a single `.` (period) at the end.
+
+Examples:
+- `near_done` only (steps_remaining=3): `3 steps from done.`
+- `near_done` + `recent_activity`: `3 steps from done; you moved on this in the last week.`
+- `near_done` + `high_weight` + `imminent_deadline` (steps_remaining=1, weight=5, due in 2 days): `1 step from done; weighted 5/5; due in 2 days.`
+- Overdue: `2 steps from done; overdue by 3 days.`
+
+### Next block
+
+Look at the winning outcome's nested checkbox steps. Take the first 1–2 unchecked (`[ ]`) steps in source order. Render:
+
+```
+Next:
+  · <step text>
+  · <step text>
+```
+
+Use the middle-dot character `·` (U+00B7), preceded by exactly two spaces. List 1 step if only 1 unchecked step exists; 2 steps if 2 or more exist. Do not list more than 2.
+
+Edge cases:
+- **Zero unchecked steps but a `due` date is set:** emit exactly `Next: ship it.` (single line, no nested bullets).
+- **Zero unchecked steps and no `due` date:** omit the Next block entirely (no `Next:` line at all). The outcome qualified as a candidate via the "has steps or has due" filter, so this case is rare but possible (e.g. all steps complete and due was cleared).
+
+### Runners-up line
+
+If at least one other candidate exists (after filtering, before tiebreak resolution), append a runners-up line listing up to 2, ordered by `score` descending. Format:
+
+```
+(runners-up: <project>/<outcome-short> • <score> — /needle-pick <project>)
+```
+
+- `<project>` = runner-up's project slug.
+- `<outcome-short>` = first ~30 characters of the runner-up's outcome title. If the title is ≤ 30 chars, use it verbatim. If longer, truncate to the first 30 characters with no ellipsis. Do not break a word mid-character if avoidable, but exactness matters more than aesthetics — 30 chars is a soft target, not a hard cut. (In practice the fixtures' outcome titles are all under 30 chars, so use them verbatim.)
+- `•` = bullet character (U+2022), with one space on each side.
+- `<score>` = the runner-up's full score, formatted to **exactly two decimal places** (e.g. `0.15`, `0.90`, `1.20`). Use standard rounding (round half to even or half up — both yield the same result for fixture values). Do not strip trailing zeros.
+- If listing 2 runners-up, separate them with `, ` (comma-space) on the same single line, in score-descending order. Single line only — no line break inside the parentheses.
+
+If zero other candidates exist, omit the runners-up line entirely.
+
+### Errors line
+
+If the run accumulated any parse errors (from the `errors` list in the Parse the registry section, or from any other failure path that appended to it), append:
+
+```
+[!] errors: <count> — see /needle-status
+```
+
+`<count>` = total number of error entries. Omit this line entirely when `<count> == 0`.
+
+### Assembly and spacing
+
+The fully assembled brief follows this template. Blank lines are significant — single blank lines separate blocks. Lines marked optional are omitted entirely (no leading or trailing blank line) when not applicable.
 
 ```
 # Move the Needle — <YYYY-MM-DD today>
 
 **Today: <project-slug> — <outcome-title>**
 
-<rationale: 2–3 sentences from rationale_components, see Task 7.>
+<rationale sentence.>
 
 Next:
-  · <first unchecked step>
-  · <second unchecked step (if exists)>
+  · <step>
+  · <step>
+
+(runners-up: <project>/<outcome-short> • <score> — /needle-pick <project>)
+
+[!] errors: <count> — see /needle-status
 ```
 
-(Full rationale + runners-up format arrives in Tasks 7–8.)
+Spacing rules (apply mechanically — do not deviate):
+- Exactly one blank line between header and pick line.
+- Exactly one blank line between pick line and rationale sentence.
+- Exactly one blank line between rationale sentence and the Next block (whether multi-line or `Next: ship it.`). If the Next block is omitted entirely, no blank line is inserted in its place — the rationale is followed directly by either the runners-up line (preceded by one blank line) or end-of-output.
+- Exactly one blank line before the runners-up line (when present).
+- Exactly one blank line before the errors line (when present).
+- The brief ends with a single trailing newline after the final non-blank line. No trailing blank lines.
+
+Do not wrap the output in code fences. Do not add a postamble. The literal first character is `#`; the final character is the last character of the last rendered line followed by a single `\n`.
+
+## Final reminder — read before emitting any character
+
+You are rendering a brief or a fallback message. Both have output discipline. **Both are pure text artifacts pinned by tests.**
+
+Before you write your first character, ask yourself: is it `#`? If yes, proceed. If no — STOP. Discard whatever you were about to write. Start over with `#`.
+
+After you write the brief's final line, STOP. Do not write a `Note:` line about date drift, fixture mismatches, or environment context. Do not explain what you did. Do not append a "P.S." about anything. The user is not reading your work; the test harness is, and it does byte-comparison after stripping the date header.
+
+Specifically — if the actual computed date differs from a fixture's expected date and you notice the resulting prose says "due in N days" where N differs from what you might guess the user expects: **emit the actually-computed value, do not append a note explaining the discrepancy, and do not "correct" toward what you think the user wants**. The test harness handles dates; your job is to compute against today's actual date and emit the result.
+
+Specifically — do not preface your output with "I'll read the registry and compute the pick" or "The user invoked the engine in non-interactive mode" or any other narration. The first character is `#`. Always.

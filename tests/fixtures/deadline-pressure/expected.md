@@ -2,7 +2,7 @@
 
 **Today: launch — Final launch checklist**
 
-1 of 4 steps done; weighted 3/5; due in 3 days.
+3 steps from done; due in 3 days.
 
 Next:
   · Record demo video
