@@ -331,7 +331,7 @@ The `<-- OPTIONAL: ...` annotations above are guidance for you, not literal outp
 Spacing rules (apply mechanically — do not deviate):
 - Exactly one blank line between header and pick line.
 - Exactly one blank line between pick line and rationale sentence.
-- Exactly one blank line between rationale sentence and the Next block (whether multi-line or `Next: ship it.`). If the Next block is omitted entirely, do not leave a blank slot for it. The rationale sentence is followed by exactly one blank line and then the runners-up line (when present); if no runners-up exist either, the rationale sentence is followed only by the trailing newline (i.e. it is the last line of the brief).
+- Exactly one blank line between rationale sentence and the Next block (whether multi-line or `Next: ship it.`). If the Next block is omitted entirely, do not leave a blank slot for it — the rationale sentence is followed directly by one blank line and then whichever block comes next (runners-up, errors, or end-of-brief). The "preceding blank line" rules below for runners-up and errors apply unchanged whether or not Next is present.
 - Exactly one blank line before the runners-up line (when present).
 - Exactly one blank line before the errors line (when present).
 - The brief ends with a single trailing newline after the final non-blank line. No trailing blank lines.
