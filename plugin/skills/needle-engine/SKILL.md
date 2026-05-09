@@ -400,3 +400,50 @@ When `/needle-update [project]` activates the engine:
 8. On `edit`: ask "What should change about the diff?" — apply once, no further edits.
 9. On `n`: log nothing, exit.
 10. Confirm: `Applied. last_check_in → <today>. /needle to see how it affects today's pick.`
+
+## Override flow (invoked by /needle-pick)
+
+Output discipline still applies during this flow but in a different mode: emit only the prompts and confirmation messages literally as written in the steps below. No preamble before the first prompt; no postamble after the final confirmation; no narration of what you're doing internally. The user is having a conversation, not reading a transcript of your reasoning.
+
+(Note: `overrides.jsonl` is a state file, not a registry file. Spec §7.5 explicitly permits writing it before the conversation begins — that is not a guardrail violation. Registry files are only `<state>/projects/*.md`.)
+
+When `/needle-pick <project> [reason]` activates the engine:
+
+1. If `<project>` doesn't exist as a registry slug:
+   1a. Fuzzy-match against existing slugs. For each registered slug, count the minimum number of single-character edits (insert, delete, substitute) to transform `<project>` into the slug — that's the Levenshtein distance. Reject any slug with distance > 3.
+   1b. If no slug has distance ≤ 3, emit: `No project named '<project>'. Registered projects: <list>.` and exit.
+   1c. If one or more slugs have distance ≤ 3, emit: `No project named '<project>'. Did you mean '<closest-slug>'? Registered projects: <list>.` Exit. Do not auto-correct silently.
+   1d. When listing registered projects, sort alphabetically by slug. Example output: `Registered projects: apex, book, vidya.`
+2. Compute today's pick (without overriding) so we can log what the engine *would* have picked. Call this `picked_by_skill`. This is the full ranking pipeline's winner: parse registry → score outcomes → apply tiebreaks → pick.
+3. Compute today's pick *for the user-named project* (highest-scoring outcome of theirs that passes filtering). Call this `overrode_to`. If the project has no candidate outcomes, emit: `<project> has no candidate outcomes today (all outcomes filtered out — blocked, no steps, weight 0, etc.). Override aborted. Run /needle-status <project> to see why.` Then exit. Do not write to overrides.jsonl, do not modify today.md.
+4. Append a line to `<state>/overrides.jsonl`:
+   ```json
+   {"date":"<YYYY-MM-DD>","picked_by_skill":"<picked_project>/<picked_slug>","overrode_to":"<project>/<outcome_slug>","reason":"","edits_applied":[]}
+   ```
+   If `<state>/overrides.jsonl` doesn't exist, create it. Append the new JSON line followed by a newline. Always one JSON object per line, no trailing commas, no surrounding array wrapper. Each line must end with `\n` so subsequent appends concatenate cleanly.
+5. Write the override briefing to `<state>/today.md` using the `## Render the brief` section's full template above, with `<project>/<outcome>` as the winner pinned to `overrode_to` from step 3. Compute rationale flags against the overridden outcome's actual data (steps_remaining, weight, has_recent_activity, due/days_until_due). The runners-up line, if any, lists the engine's *other* candidates (excluding `picked_by_skill` from the runners-up to avoid the user thinking the engine is suggesting they un-override).
+6. If the user invoked with `--silent`: detect `--silent` anywhere in `$ARGUMENTS` (it's a flag, position-independent). When present, after step 5: display the brief from today.md, do not ask the question, leave overrides.jsonl's `reason` field as empty string, exit. The reason field on the overrides.jsonl line stays as `"reason":""` — do not retroactively populate it.
+7. Otherwise ask: `Switching today's pick to <project>. What makes it the better call right now?`
+
+   If the user passed a free-text reason inline (e.g. `/needle-pick apex "demo Friday"`), skip this question and go directly to step 8 with the inline reason as the user's reply.
+8. Parse the reason against §7.4 patterns (same allowed edit patterns as the Update flow's step 4). Propose **at most one** registry diff.
+
+   Show the diff in the same format as Update flow's step 6 (filename + before → after). Then on a separate line show the score-impact estimate: `This would change <overrode_to>'s score from <Y:.2f> to <X:.2f>.` Use 2-decimal formatting (matching the runners-up line in `## Render the brief`). Do not show the picked_by_skill score for comparison — too noisy.
+
+   `X` = the overrode_to outcome's score AFTER applying the proposed diff (recompute its score with the diff's effect on weight/due/etc.). `Y` = its score BEFORE the diff (i.e. the score from step 3). The diff is meant to elevate the project to organic top-pick status, so `X` should typically exceed `picked_by_skill`'s score. If `X` still doesn't exceed `picked_by_skill`'s score, that's worth noting — but the diff still applies if the user accepts.
+
+   After the diff + score-impact, ask `(y/edit/n)`. Parse the user's response with the same allowlists as Update flow's step 6:
+   - **Apply** (`y`): `y`, `Y`, `yes` — go to step 9.
+   - **Edit** (`edit`): `edit`, `e`, `EDIT` — ask `What should change about the diff?` and apply once, no further edits, then go to step 9 with the modified diff.
+   - **Reject** (`n`): `n`, `N`, `no`, `nope` — go to step 10.
+   - **Anything else**: re-prompt. Do not infer intent.
+9. On `y`:
+   9a. Apply the diff to the in-memory snapshot of the project file read in step 8.
+   9b. Update `last_check_in: <today>` in ISO-8601 form (`YYYY-MM-DD`) on the project file (it's a registry edit, so this rule still applies — same as Update flow's step 7c).
+   9c. If the diff moves an outcome to `## Archived` and the project file does not yet have a `## Archived` heading, append `## Archived` at end-of-file with one blank line above. (Same rule as Update flow step 7d.)
+   9d. Write the project file.
+   9e. Update the corresponding overrides.jsonl line: set `reason` to the user's reason (verbatim, JSON-escaped), set `edits_applied` to a list with one object: `{"file":"<slug>.md","change":"<terse summary>"}`. To update the line, you may either rewrite the file (preferred for safety) or append a corrective line — but the spec wants one line per override-event so rewrite the existing line in place.
+   9f. Only after the project file write succeeds, delete `<state>/today.md`.
+10. On `n`: update the corresponding overrides.jsonl line's `reason` field to the user's reason (verbatim, JSON-escaped). Leave `edits_applied` as `[]`. Do not delete today.md (the override briefing is still the authoritative pick for today).
+
+Edge case: if `picked_by_skill == overrode_to` (i.e. the user picked the same project the engine would have picked), still proceed normally — log to overrides.jsonl, write today.md, ask for reason. The user may have a tuning intent even when not actually changing the pick.
