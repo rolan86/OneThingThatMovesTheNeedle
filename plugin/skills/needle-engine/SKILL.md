@@ -324,6 +324,8 @@ Next:                                              <-- OPTIONAL: omit this entir
 (runners-up: <project>/<outcome-short> • <score> — /needle-pick <project>)    <-- OPTIONAL: omit this line (and its preceding blank line) when zero other candidates exist after filtering.
 
 [!] errors: <count> — see /needle-status          <-- OPTIONAL: omit this line (and its preceding blank line) when the run accumulated zero parse errors.
+
+(7-day pattern: <picked> recommended Xx, picked Yx. Want to revisit weights? /needle-update <picked>)    <-- OPTIONAL: include only on Sundays AND when ## Drift detection says a pattern exists. See ## Drift detection.
 ```
 
 The `<-- OPTIONAL: ...` annotations above are guidance for you, not literal output — never emit them. They mark which blocks vanish entirely (taking their surrounding blank lines with them) when their condition fails.
@@ -334,6 +336,7 @@ Spacing rules (apply mechanically — do not deviate):
 - Exactly one blank line between rationale sentence and the Next block (whether multi-line or `Next: ship it.`). If the Next block is omitted entirely, do not leave a blank slot for it — the rationale sentence is followed directly by one blank line and then whichever block comes next (runners-up, errors, or end-of-brief). The "preceding blank line" rules below for runners-up and errors apply unchanged whether or not Next is present.
 - Exactly one blank line before the runners-up line (when present).
 - Exactly one blank line before the errors line (when present).
+- (Drift line, optional, Sunday-only): immediately AFTER the errors line (or after the runners-up line if no errors line; or after Next block if no runners-up; etc. — same one-blank-line preceding rule as runners-up and errors). The drift line is computed by the `## Drift detection` section below; include it ONLY when today is Sunday AND a pattern is detected. See `## Drift detection` for the exact tail-line format and trigger conditions.
 - The brief ends with a single trailing newline after the final non-blank line. No trailing blank lines.
 
 Do not wrap the output in code fences. Do not add a postamble. The literal first character is `#`; the final character is the last character of the last rendered line followed by a single `\n`.
@@ -466,3 +469,103 @@ When `/needle-pick <project> [reason]` activates the engine:
 10. On `n`: update the corresponding overrides.jsonl line's `reason` field to the user's reason (verbatim, JSON-escaped). Leave `edits_applied` as `[]`. Do not delete today.md (the override briefing is still the authoritative pick for today).
 
 Edge case: if `picked_by_skill == overrode_to` (i.e. the user picked the same project the engine would have picked), still proceed normally — log to overrides.jsonl, write today.md, ask for reason. The user may have a tuning intent even when not actually changing the pick.
+
+## Status view (invoked by /needle-status)
+
+Output discipline applies to this view in brief-rendering mode: emit only the rendered portfolio view, no preamble, no postamble, no narration. The first character is `#` (the H1). The Status view is informational — no diffs, no `(y/edit/n)` prompts, no state mutations.
+
+When `/needle-status` activates the engine, render a portfolio view of every active project, plus callouts for stale projects, drift patterns, and recent cron failures. The view is read-only — do not modify any state file.
+
+### Portfolio render template
+
+Use this exact template:
+
+```
+# Move the Needle — Portfolio status (<YYYY-MM-DD today>)
+
+Active projects: <count>
+
+## <project-name> (weight <N>/5, last check-in <X>d ago)
+- <outcome-title>: <status-keyword>, <steps_done>/<steps_total>
+- <outcome-title>: <status-keyword>, <steps_done>/<steps_total>
+
+## <next-project-name> (weight <N>/5, last check-in <X>d ago)
+- <outcome-title>: <status-keyword>, <steps_done>/<steps_total>
+```
+
+Rules:
+- Projects sorted by `weight` DESC, then by `slug` ASC for tied weights.
+- Outcomes within a project: in source order (the order they appear in the project file under `## Current outcomes`).
+- `<X>d` is calendar days. Use `staleness_days` per the staleness-nudge derivation below.
+- Only ACTIVE projects (those with `project.status == "active"`); skip paused/archived projects.
+- Outcomes from `## Archived` section are NOT listed.
+- Filtered-out outcomes (status `blocked: <reason>`, weight 0, no steps and no due) ARE listed in this view — the status view shows everything; only the brief view filters.
+- `<status-keyword>` is the outcome's parsed status: one of `in-progress`, `planned`, `done`, or `blocked: <reason>` (verbatim).
+- `<project-name>` is the project's `name` frontmatter field (not the slug). The H2 line uses the human-readable name.
+- After all projects, emit the staleness nudge (below) if any, then drift detection (always-show variant for status view), then cron failure (below) if any.
+
+Spacing: exactly one blank line between projects. Exactly one blank line before each callout block (staleness, drift, cron). End with a single trailing newline. No trailing blank lines.
+
+### Staleness nudge (cross-reference with No clean pick fallback)
+
+Compute `staleness_days` per project using the same rule as `## No clean pick`'s Stalest-project derivation block (code projects: `today - max(last_check_in, last_commit_date)`; non-code: `today - last_check_in`). For each project with `staleness_days > stale_check_in_days` (default 14, configurable in `<state>/config.yml` under `freshness.stale_check_in_days`), emit one line:
+
+```
+[!] <slug> last touched <N>d ago — /needle-update <slug>
+```
+
+List in slug-ascending order. Precede the block with one blank line (after the last project's outcomes). If zero stale projects, omit this section entirely (no header, no blank line).
+
+### Recent cron failure detection
+
+List `<state>/logs/refresh-*.log` files (these are written by `refresh.sh` — Task 16; pre-Task-16 they don't exist). If the directory or files don't exist, emit nothing. Otherwise pick the most recent file (by mtime). Read the last 5 lines. If they contain `[!]` or `error:` or `ERROR` or end with a non-zero exit code line (e.g. `claude -p exited 1`), emit:
+
+```
+[!] Most recent cron run had errors. See <state>/logs/<latest-filename>.
+```
+
+Precede with one blank line. If the most recent log shows a clean run, emit nothing.
+
+### Empty registry
+
+If `<state>/projects/` does not exist, is empty, or contains no `*.md` files, fall back to the same two-line empty-registry message used at the top of this file:
+
+```
+# Move the Needle — <YYYY-MM-DD today>
+
+No projects registered yet. Run `/needle-add <path-or-name>` to add your first project.
+```
+
+### Edge case — laptop closed all Sunday
+
+The drift line surfaces in `today.md` only on Sundays AND when a pattern is detected. If the user's laptop was closed all of Sunday (no cron run, no manual `/needle`), the Sunday tail line is missed for that week. The user can still see drift via `/needle-status` — which always emits the drift line when a pattern is detected, regardless of day-of-week. So the Sunday-gating in the brief renderer is best-effort; the canonical surface for drift patterns is the status view.
+
+## Drift detection
+
+**Day-of-week derivation.** Compute today's day-of-week with: `date -d <YYYY-MM-DD> +%u` (POSIX/Linux, returns 1=Monday through 7=Sunday) or `date -j -f %Y-%m-%d <YYYY-MM-DD> +%u` (BSD/macOS). Use the Bash tool. If the call fails, treat today as not-Sunday (i.e. don't include the drift line in today.md, but still include it in `/needle-status`). The Sunday check ONLY gates the brief-renderer's tail line — `/needle-status` always emits the drift line when a pattern is detected, regardless of day-of-week.
+
+Drift detection is read-only. Read `<state>/overrides.jsonl` (it may not exist if the user has never used `/needle-pick`; in that case there's no drift to detect — emit nothing). Do not modify the file. Do not write to any state file from this section — the brief-renderer and status-view callers handle their own writes.
+
+Algorithm:
+
+1. Read `<state>/overrides.jsonl` line-by-line. Each line is a JSON object with at least `date`, `picked_by_skill`, and `overrode_to` fields. Skip blank lines and lines that fail to parse.
+2. Filter to entries where `today - date <= 7` days (calendar days; `today` is the engine's current date).
+3. Group by `picked_by_skill` (the project slug portion — split the value at `/` and take the part before the slash; e.g. `book/chapter-3-to-editor` → `book`).
+4. For each `picked_by_skill` project group, count the number of overrides in the last 7 days. If any single source project's count is `>= 3`, that project has a drift pattern.
+5. If multiple projects exceed the threshold, pick the one with the highest count. Break ties alphabetically by slug.
+6. Compute the recommended-vs-picked counts:
+   - `recommended_count` = number of overrides in the last 7 days where `picked_by_skill` (slug part) equals the drifted project. This is the count of times the engine recommended this project AND the user overrode away from it.
+   - `picked_count` = number of overrides in the last 7 days where `overrode_to` (slug part) equals the drifted project. This is the count of times the user picked this project (regardless of what the engine recommended).
+7. Emit exactly one line:
+
+```
+(7-day pattern: <picked-project> recommended <X>x, picked <Y>x. Want to revisit weights? /needle-update <picked-project>)
+```
+
+   Where `<picked-project>` is the drifted project slug (the `picked_by_skill` source from step 5), `<X>` is `recommended_count`, and `<Y>` is `picked_count`.
+
+Trigger gating:
+- In the brief renderer (`## Render the brief`): include the drift line ONLY if today is Sunday AND a pattern was detected.
+- In the status view (`## Status view`): always include the drift line when a pattern is detected, regardless of day-of-week.
+
+If no project's count reaches the `>= 3` threshold, no drift pattern exists — emit no line. The phrasing `recommended Xx, picked Yx` reads as "the engine recommended this project X times and you (the user) actually picked it Y times" — when the user keeps overriding the engine's recommendation, `Y` will be small (often 0) and `X` will be large.
