@@ -17,8 +17,11 @@ case "$MODE" in
   status)
     PROMPT="Run the move-the-needle engine's Status view non-interactively. STATE=$STATE. Read state from \$STATE, projects from config.yml in that directory. Render the portfolio view per the '## Status view (invoked by /needle-status)' section in needle-engine SKILL.md. Write the result to stdout. Read-only on the registry — do not modify any project or state files."
     ;;
+  why)
+    PROMPT="Run the move-the-needle engine's Why view non-interactively. STATE=$STATE. Read state from \$STATE, projects from config.yml in that directory. Render the score breakdown per the '## Why view (invoked by /needle-why)' section in needle-engine SKILL.md. Write the result to stdout. Read-only on the registry — do not modify any project or state files."
+    ;;
   *)
-    echo "Unknown mode: $MODE (expected 'brief' or 'status')" >&2
+    echo "Unknown mode: $MODE (expected 'brief', 'status', or 'why')" >&2
     exit 1
     ;;
 esac
@@ -36,15 +39,26 @@ if ! claude -p "$PROMPT" \
 fi
 
 # Strip the date header from both before diffing so today's date doesn't cause spurious failures.
-# Matches both the brief header (`# Move the Needle — YYYY-MM-DD`) and the status header
-# (`# Move the Needle — Portfolio status (YYYY-MM-DD)`).
+# Matches the brief header (`# Move the Needle — YYYY-MM-DD`), the status header
+# (`# Move the Needle — Portfolio status (YYYY-MM-DD)`), and the why header
+# (`# Move the Needle — Score breakdown (YYYY-MM-DD)`). Order matters — more-specific patterns first.
 strip_date() {
   sed -E \
     -e 's/^# Move the Needle — Portfolio status \([0-9]{4}-[0-9]{2}-[0-9]{2}\)/# Move the Needle — Portfolio status (DATE)/' \
+    -e 's/^# Move the Needle — Score breakdown \([0-9]{4}-[0-9]{2}-[0-9]{2}\)/# Move the Needle — Score breakdown (DATE)/' \
     -e 's/^# Move the Needle — [0-9]{4}-[0-9]{2}-[0-9]{2}/# Move the Needle — DATE/' \
     "$1"
 }
 
+# Compare against expected-<MODE>.md if it exists, else fall back to expected.md.
+EXPECTED_MODE="$REPO_ROOT/tests/fixtures/$FIXTURE/expected-$MODE.md"
+EXPECTED_DEFAULT="$REPO_ROOT/tests/fixtures/$FIXTURE/expected.md"
+if [ -f "$EXPECTED_MODE" ]; then
+  EXPECTED="$EXPECTED_MODE"
+else
+  EXPECTED="$EXPECTED_DEFAULT"
+fi
+
 # `diff` returns 1 when files differ; we want to print the diff and continue, so `|| true` is required.
 echo "--- diff (expected vs actual, dates normalized) ---"
-diff -u <(strip_date "$REPO_ROOT/tests/fixtures/$FIXTURE/expected.md") <(strip_date "$ACTUAL") || true
+diff -u <(strip_date "$EXPECTED") <(strip_date "$ACTUAL") || true

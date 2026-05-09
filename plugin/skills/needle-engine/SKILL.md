@@ -572,3 +572,117 @@ Trigger gating:
 - In the status view (`## Status view`): always include the drift line when a pattern is detected, regardless of day-of-week.
 
 If no project's count reaches the `>= 3` threshold, no drift pattern exists — emit no line.
+
+## Why view (invoked by /needle-why)
+
+**Output discipline note:** Unlike `/needle`, `/needle-update`, `/needle-pick`, `/needle-status`, this is the introspection command. Output discipline applies only to format (no preamble before the H1, no postamble after the last line, no code fences around the output). However, the BODY of this view is allowed and expected to be verbose — show every candidate's score components, every filtered outcome's reason, and the picked-line at top. The first character is still `#` (the H1).
+
+**Format guardrails (the same first-character rule as the brief):**
+- The very first character you emit MUST be `#` (U+0023, the H1 marker). Not a "Computed: ..." summary line, not "Here's the breakdown:", not "I parsed the registry...", not any other narration. If your first character is not `#`, the output is broken.
+- No preamble before the H1. Do NOT emit a one-line summary "above the fold" — the picked-line directly under the H1 already serves that role.
+- No postamble after the final line — no "Note: ...", no "Summary: ...", no explanation of what you did. The fixture compares bytes.
+- No code fences (```` ``` ````) around the output. The view is raw markdown text emitted bare.
+- No `★ Insight` callouts, no box-drawing characters (`─`, `━`, `│`, `┌`, `┐`, `└`, `┘`, `▎`, `▌`, `█`, `★`).
+- The verbose-body permission applies ONLY to the per-candidate breakdown blocks and Filtered out section described below. It does NOT permit any narration outside those blocks.
+
+Compute today's pick (same as `/needle`'s live path — parse the registry, score outcomes, apply tiebreaks) but render every candidate's score breakdown in full. The Why view is read-only: do not modify any state file (no today.md write, no overrides.jsonl, no project files). It is the trust/debug surface — show the math.
+
+### Numeric formatting
+
+All numeric values use exactly 2 decimal places. Use standard rounding (half-to-even or half-up — both yield the same result for fixture data). Examples: `0.55`, `0.40`, `0.00`, `1.00`. No trailing zero stripping.
+
+The `score:` row at the top of each block equals the sum of the component contributions: `(shipping_proximity × weight_factor × status_factor) + momentum_bonus + deadline_bonus`. The shown components must algebraically reconstruct the score. If they don't (due to rounding), show the score with 2-decimal precision regardless — but make the components honest (not fudged to back-fit the score).
+
+### Header and picked-line
+
+The first line is the H1:
+
+```
+# Move the Needle — Score breakdown (<YYYY-MM-DD today>)
+```
+
+Immediately after the H1 header line and ONE blank line, emit the picked-line:
+
+```
+Picked: <project-slug>/<outcome-title> (score <X.XX>)
+```
+
+Use `<project-slug>` (lowercase, hyphenated, as parsed), not the human-readable name. Use the full outcome title (no truncation, no shortening). Score is the winner's final composite score with 2-decimal formatting. Then ONE blank line, then the per-candidate breakdown begins.
+
+### Per-candidate blocks
+
+Iterate candidates in `score` descending order. Within ties, use the same tiebreak ordering as the live pick path (steps_remaining ASC, then activity recency, then due, then slug + outcome title alphabetical). Each candidate block follows this exact shape (preserve indentation):
+
+```
+### <project-slug>/<outcome-title>
+    score:               <X.XX>
+    shipping_proximity:  <X.XX> (<steps_done>/<steps_total>)
+    weight_factor:       <X.XX> (weight <N>)
+    status_factor:       <X.XX> (<status-keyword>)
+    momentum_bonus:      <X.XX> (<reason>)
+    deadline_bonus:      <X.XX> (<reason>)
+    rationale:           <comma-separated flags>
+```
+
+The `### <project-slug>/<outcome-title>` H3 line is unindented; each labeled row is indented exactly 4 spaces. The label (including the colon) plus padding spaces fills exactly 21 characters before the value column — i.e. values align at offset 21 from the start of the label (column 26 from start of line, 1-indexed). Pad with spaces only — do not use tabs. Rows MUST appear in the exact order shown.
+
+Separate consecutive candidate blocks with exactly one blank line. The H3 of the next candidate begins immediately after the blank line.
+
+### Component parentheticals
+
+- **`shipping_proximity:`** parenthetical: `(<steps_done>/<steps_total>)`. If `steps_total == 0` (an outcome with no steps but a `due` date), emit `(0/0)`.
+- **`weight_factor:`** parenthetical: `(weight <N>)` — the project's raw weight integer.
+- **`status_factor:`** parenthetical: `(<status-keyword>)` — `in-progress` or `planned` (the only two values that pass filtering).
+- **`momentum_bonus:`** parenthetical: if non-zero, include `(active in last 7 days)` for code projects with recent commits, or `(checked in within last 7 days)` for non-code projects with recent `last_check_in`. If zero, include `(no recent activity)`. Always include a parenthetical for visibility.
+- **`deadline_bonus:`** parenthetical: if `due` is set and `days_until_due >= 0`, emit `(due in <N> days)`. If `due` is set and `days_until_due < 0`, emit `(overdue by <abs(N)> days)`. If `due` is not set, emit `(no due date)`. If `due` is set but pressure clamps to 0 (i.e. `days_until_due > deadline_window_days`), emit `(due > <deadline_window_days> days out)`.
+
+### Rationale flags row
+
+The `rationale:` row lists the same flag set used by `## Render the brief`'s rationale assembly: `near_done`, `high_weight`, `recent_activity`, `imminent_deadline`. Show only the flags that fire (per the same fire conditions). Comma-separated, no spaces between commas. If no flags fire, show `(none)`. The rationale row is informational here — `## Render the brief`'s priority-drop and 3-flag cap rules do NOT apply to this row (Why view is debug, show all flags that fire, regardless of cap).
+
+### Filtered out section
+
+After the per-candidate blocks, emit ONE blank line, then the literal line `Filtered out:`, then ONE blank line, then per-outcome bullets using the middle-dot character `·` (U+00B7) with two-space indent:
+
+```
+Filtered out:
+
+  · <project-slug>/<outcome-title>: <reason>
+  · <project-slug>/<outcome-title>: <reason>
+```
+
+List in slug-ascending order (by project slug), then in source order (the order they appear under `## Current outcomes`) within the same project. The filter reasons should be specific:
+
+- `project status: paused` (`project.status != "active"`)
+- `project weight: 0` (`weight == 0`)
+- `outcome status: blocked: <reason>` (verbatim — preserve the inner colon and reason text)
+- `outcome status: done` (outcomes parked under `## Current outcomes` that are marked `done`)
+- `no steps and no due date` (failed the §6.1 "at least one step OR a due date" requirement)
+- `outcome under ## Archived` (mentioned for completeness; in practice the parser stops at `## Archived` so this won't fire)
+
+If zero outcomes were filtered out, omit the `Filtered out:` section entirely (no header, no blank line, no list).
+
+### No-candidates edge case
+
+If the candidate list is empty after filtering (i.e. zero outcomes pass the §6.1 filter), replace the picked-line AND the per-candidate blocks with a single explanatory sentence:
+
+```
+# Move the Needle — Score breakdown (<YYYY-MM-DD today>)
+
+No candidates today — every active outcome was filtered out. See the Filtered out: section below for reasons.
+```
+
+Then the standard `Filtered out:` section — except in this case it's REQUIRED (not optional), since it is the only signal of why nothing scored. Use the rules from the previous subsection (slug-ascending, source order within a project, specific reason strings).
+
+When this case fires, do NOT emit the picked-line, do NOT emit any `### <project>/<outcome>` blocks. Skip directly from the H1 to the explanatory sentence to the `Filtered out:` section.
+
+### Spacing summary
+
+- One blank line between H1 and picked-line.
+- One blank line between picked-line and the first candidate H3.
+- One blank line between consecutive candidate blocks.
+- One blank line between the last candidate block and `Filtered out:` (when present).
+- One blank line between `Filtered out:` and the first bullet.
+- Single trailing newline after the final bullet (or after the last candidate's `rationale:` row if Filtered out is omitted).
+
+The brief ends with a single `\n` after the last non-blank line. No trailing blank lines, no postamble, no code fences.
