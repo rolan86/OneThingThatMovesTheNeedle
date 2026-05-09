@@ -364,7 +364,13 @@ Output discipline still applies during this flow but in a different mode: emit o
 
 When `/needle-update [project]` activates the engine:
 
-1. If no project arg, pick the project with the highest `staleness_days` where `weight > 0`. Compute `staleness_days` per project using the §6.5 stalest-project rule (code projects: `today - max(last_check_in, last_commit_date)`; non-code: `today - last_check_in`). If all projects have `staleness_days < 7` (i.e. fresh), tell the user "All projects are recent — nothing to refresh. /needle-update <slug> to refresh a specific one." Use `staleness_days` (not `last_check_in` alone) for the freshness comparison.
+1. Resolve the target project:
+   1a. If a project arg is given (`$ARGUMENTS` is non-empty), target that project. Skip to step 2.
+   1b. Otherwise, compute `staleness_days` per project:
+       - For code projects (`type: code`, `root` set): `today - max(last_check_in, last_commit_date)`. Use `git -C <root> log --since=14.days --pretty=format:"%cs" -1` to get `last_commit_date` (the same derivation as the `## No clean pick` Stalest-project derivation block above; if git fails or returns no commit in 14 days, treat `last_commit_date` as `last_check_in`).
+       - For non-code projects (`root: null`): `today - last_check_in`.
+   1c. Target the project with the highest `staleness_days` where `weight > 0`.
+   1d. If 1c selects nothing because ALL projects have `staleness_days < 7`, do not target anything. Emit exactly: `All projects are recent — nothing to refresh. /needle-update <slug> to refresh a specific one.` Then exit.
 2. Read the project file. Summarize current outcomes (titles + status + steps_done/total).
 3. Ask: "What's changed since `<last_check_in>`?"
 4. Parse the user's reply. Match against allowed edit patterns (spec §7.4):
@@ -374,9 +380,23 @@ When `/needle-update [project]` activates the engine:
    - "I finished X" / "shipped" → propose status `done` + move to `## Archived`
    - "Z isn't a real outcome" → propose move to `## Archived`
    - vague / unmatched → no edit; tell user "Got it — no registry change. Anything else?"
+
+   If the reply matches multiple patterns:
+   - **Multi-change** (user describes 2+ distinct changes, e.g. "I finished X AND Y is blocked"): defer to step 5's cap-of-one rule — propose only the most impactful change.
+   - **Single ambiguous change** (one description matches 2+ patterns, e.g. "I finished the API but it's blocked on review"): prefer the more concrete change in this priority order: `done` > `blocked: <reason>` > `due` > `weight` decrease > archive-move. If the priority above doesn't disambiguate (rare), ask one clarifying question before proposing a diff. Do not pick blindly when the user's intent is unclear.
 5. **Cap: at most one diff per conversation.** If the user describes multiple changes, propose the most impactful one and say "That's a bigger update — let's do `/needle-update <slug>` again for the rest." "Conversation" here means a single `/needle-update` invocation, including all its turns. The cap is on diffs proposed and applied, not on user turns. After applying one diff (or after the user rejects it), exit and instruct them to invoke `/needle-update` again for further changes.
-6. Show the proposed diff (filename + before → after). Ask `(y/edit/n)`.
-7. On `y`: apply the diff, update `last_check_in: <today>`, write the file. Delete `<state>/today.md` (cache invalidation). Do not apply the diff on any other input (including silence, ambiguous responses, `ok`, `sure`, `yeah`). Only `y`, `Y`, or a clear `yes` triggers application — anything else: ask again or treat as `n`. (This mirrors the §7.5 hard guardrail forbidding edits to a registry file without explicit user `y`.) Use today's date in ISO-8601 form (`YYYY-MM-DD`) for `last_check_in`. Do not introduce time-of-day, timezone, or any other formatting. If the project file does not yet have a `## Archived` heading and this diff moves an outcome there, append the heading at end-of-file before moving the outcome; preserve a single blank line between `## Current outcomes` content (or any other prior section) and the new `## Archived` heading. Delete `<state>/today.md` only AFTER the project file write succeeds — if the write fails (disk full, permission error), do NOT delete today.md, so the user keeps the existing cached brief instead of being left with neither a fresh edit nor a current pick.
+6. Show the proposed diff (filename + before → after). Ask `(y/edit/n)`. Parse the user's response:
+   - **Apply** (`y` allowlist): `y`, `Y`, `yes` (case-insensitive). Whitespace tolerated. Triggers step 7.
+   - **Edit** (`edit` allowlist): `edit`, `e`, `EDIT` (case-insensitive). Whitespace tolerated. Triggers step 8.
+   - **Reject** (`n` allowlist): `n`, `N`, `no`, `nope` (case-insensitive). Whitespace tolerated. Triggers step 9.
+   - **Anything else** (blank line, `?`, `cancel`, multi-word replies, ambiguous): re-prompt with the same `(y/edit/n)` question. Do not infer intent. Do not default to apply.
+7. On `y`:
+   a. Validate `y` defensively: only `y`, `Y`, or a clear `yes` triggers application. Treat `ok`, `sure`, `yeah`, silence, or any ambiguous response as no — re-prompt with `(y/edit/n)` or treat as `n` per step 9. Step 6's allowlist is the primary parsing point; this is defense-in-depth so an LLM that lands directly in step 7 still gets the rule. (This mirrors the §7.5 hard guardrail forbidding edits to a registry file without explicit user `y`.)
+   b. Apply the diff to the in-memory snapshot of the project file read in step 2.
+   c. Update `last_check_in: <today>` in ISO-8601 form (`YYYY-MM-DD`). No time-of-day, no timezone, no other formatting.
+   d. If the diff moves an outcome to `## Archived` and the project file does not yet have a `## Archived` heading: append `## Archived` at end-of-file with exactly one blank line above it (separating it from `## Current outcomes` content or any prior section), then move the outcome under it.
+   e. Write the project file.
+   f. ONLY after the project file write succeeds, delete `<state>/today.md` (cache invalidation). If the write fails (disk full, permission error, anything else), do NOT delete today.md — preserve the existing cached brief so the user is not left with neither a fresh edit nor a current pick.
 8. On `edit`: ask "What should change about the diff?" — apply once, no further edits.
 9. On `n`: log nothing, exit.
 10. Confirm: `Applied. last_check_in → <today>. /needle to see how it affects today's pick.`
