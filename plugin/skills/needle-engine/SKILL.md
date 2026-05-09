@@ -357,3 +357,26 @@ After you write the brief's final line, STOP. Do not write a `Note:` line about 
 Specifically — if the actual computed date differs from a fixture's expected date and you notice the resulting prose says "due in N days" where N differs from what you might guess the user expects: **emit the actually-computed value, do not append a note explaining the discrepancy, and do not "correct" toward what you think the user wants**. The test harness handles dates; your job is to compute against today's actual date and emit the result.
 
 Specifically — do not preface your output with "I'll read the registry and compute the pick" or "The user invoked the engine in non-interactive mode" or any other narration. The first character is `#`. Always.
+
+## Update flow (invoked by /needle-update)
+
+Output discipline still applies during this flow but in a different mode: emit only the prompts and confirmation messages literally as written in the steps below. No preamble before the first prompt; no postamble after the final confirmation; no narration of what you're doing internally. The user is having a conversation, not reading a transcript of your reasoning.
+
+When `/needle-update [project]` activates the engine:
+
+1. If no project arg, pick the project with the highest `staleness_days` where `weight > 0`. Compute `staleness_days` per project using the §6.5 stalest-project rule (code projects: `today - max(last_check_in, last_commit_date)`; non-code: `today - last_check_in`). If all projects have `staleness_days < 7` (i.e. fresh), tell the user "All projects are recent — nothing to refresh. /needle-update <slug> to refresh a specific one." Use `staleness_days` (not `last_check_in` alone) for the freshness comparison.
+2. Read the project file. Summarize current outcomes (titles + status + steps_done/total).
+3. Ask: "What's changed since `<last_check_in>`?"
+4. Parse the user's reply. Match against allowed edit patterns (spec §7.4):
+   - "X is more urgent" / explicit date → propose `due` change
+   - "Y is no longer important" / "back-burner" → propose `weight` decrease
+   - "X is blocked" / "waiting on Z" → propose status change to `blocked: <reason>`
+   - "I finished X" / "shipped" → propose status `done` + move to `## Archived`
+   - "Z isn't a real outcome" → propose move to `## Archived`
+   - vague / unmatched → no edit; tell user "Got it — no registry change. Anything else?"
+5. **Cap: at most one diff per conversation.** If the user describes multiple changes, propose the most impactful one and say "That's a bigger update — let's do `/needle-update <slug>` again for the rest." "Conversation" here means a single `/needle-update` invocation, including all its turns. The cap is on diffs proposed and applied, not on user turns. After applying one diff (or after the user rejects it), exit and instruct them to invoke `/needle-update` again for further changes.
+6. Show the proposed diff (filename + before → after). Ask `(y/edit/n)`.
+7. On `y`: apply the diff, update `last_check_in: <today>`, write the file. Delete `<state>/today.md` (cache invalidation). Do not apply the diff on any other input (including silence, ambiguous responses, `ok`, `sure`, `yeah`). Only `y`, `Y`, or a clear `yes` triggers application — anything else: ask again or treat as `n`. (This mirrors the §7.5 hard guardrail forbidding edits to a registry file without explicit user `y`.) Use today's date in ISO-8601 form (`YYYY-MM-DD`) for `last_check_in`. Do not introduce time-of-day, timezone, or any other formatting. If the project file does not yet have a `## Archived` heading and this diff moves an outcome there, append the heading at end-of-file before moving the outcome; preserve a single blank line between `## Current outcomes` content (or any other prior section) and the new `## Archived` heading. Delete `<state>/today.md` only AFTER the project file write succeeds — if the write fails (disk full, permission error), do NOT delete today.md, so the user keeps the existing cached brief instead of being left with neither a fresh edit nor a current pick.
+8. On `edit`: ask "What should change about the diff?" — apply once, no further edits.
+9. On `n`: log nothing, exit.
+10. Confirm: `Applied. last_check_in → <today>. /needle to see how it affects today's pick.`
