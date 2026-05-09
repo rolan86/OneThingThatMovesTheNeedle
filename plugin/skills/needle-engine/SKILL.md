@@ -340,7 +340,7 @@ Do not wrap the output in code fences. Do not add a postamble. The literal first
 
 ## Write today.md
 
-Writing `<state>/today.md` is the only state-modifying action the engine performs in the brief-rendering flow. Do not modify any project file, override file, or other registry state during this flow.
+Writing `<state>/today.md` is the engine's only state-modifying action during brief rendering. Do not write or modify any other file in the brief-rendering flow — no project files, no override jsonl, no config. The command dispatcher (`plugin/commands/needle.md`) is responsible for invoking the engine only in flows where this rule is appropriate; trust the dispatcher and obey this rule unconditionally.
 
 After rendering the brief, write the full output to `<state>/today.md` (overwrite). The header line `# Move the Needle — YYYY-MM-DD` is the canonical date marker for cache freshness.
 
