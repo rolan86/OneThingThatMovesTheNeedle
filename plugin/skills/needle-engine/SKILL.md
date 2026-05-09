@@ -336,7 +336,7 @@ Spacing rules (apply mechanically — do not deviate):
 - Exactly one blank line between rationale sentence and the Next block (whether multi-line or `Next: ship it.`). If the Next block is omitted entirely, do not leave a blank slot for it — the rationale sentence is followed directly by one blank line and then whichever block comes next (runners-up, errors, or end-of-brief). The "preceding blank line" rules below for runners-up and errors apply unchanged whether or not Next is present.
 - Exactly one blank line before the runners-up line (when present).
 - Exactly one blank line before the errors line (when present).
-- (Drift line, optional, Sunday-only): immediately AFTER the errors line (or after the runners-up line if no errors line; or after Next block if no runners-up; etc. — same one-blank-line preceding rule as runners-up and errors). The drift line is computed by the `## Drift detection` section below; include it ONLY when today is Sunday AND a pattern is detected. See `## Drift detection` for the exact tail-line format and trigger conditions.
+- Drift line, optional, Sunday-only: append after the errors line (or after the runners-up line if no errors line; or after the Next block if no runners-up either; or after the rationale if no Next block). Same one-blank-line preceding rule as runners-up and errors. The drift line is computed by the `## Drift detection` section below; include it ONLY when today is Sunday AND a pattern is detected.
 - The brief ends with a single trailing newline after the final non-blank line. No trailing blank lines.
 
 Do not wrap the output in code fences. Do not add a postamble. The literal first character is `#`; the final character is the last character of the last rendered line followed by a single `\n`.
@@ -501,6 +501,7 @@ Rules:
 - Outcomes from `## Archived` section are NOT listed.
 - Filtered-out outcomes (status `blocked: <reason>`, weight 0, no steps and no due) ARE listed in this view — the status view shows everything; only the brief view filters.
 - `<status-keyword>` is the outcome's parsed status: one of `in-progress`, `planned`, `done`, or `blocked: <reason>` (verbatim).
+- The `<title>: <status-keyword>` colon-separator is presentational; if `<status-keyword>` is `blocked: <reason>`, the line will contain two colons (e.g. `Foo: blocked: legal review, 0/5`). Render verbatim — do NOT quote, escape, or substitute the inner colon.
 - `<project-name>` is the project's `name` frontmatter field (not the slug). The H2 line uses the human-readable name.
 - After all projects, emit the staleness nudge (below) if any, then drift detection (always-show variant for status view), then cron failure (below) if any.
 
@@ -508,7 +509,7 @@ Spacing: exactly one blank line between projects. Exactly one blank line before 
 
 ### Staleness nudge (cross-reference with No clean pick fallback)
 
-Compute `staleness_days` per project using the same rule as `## No clean pick`'s Stalest-project derivation block (code projects: `today - max(last_check_in, last_commit_date)`; non-code: `today - last_check_in`). For each project with `staleness_days > stale_check_in_days` (default 14, configurable in `<state>/config.yml` under `freshness.stale_check_in_days`), emit one line:
+Compute `staleness_days` per project using the same per-project staleness-anchor rule as `## No clean pick`'s Stalest-project derivation block (code projects: `today - max(last_check_in, last_commit_date)`; non-code: `today - last_check_in`). **Do NOT apply that section's "stalest" selection or alphabetical tiebreak** — the status view emits a line for every project whose `staleness_days > stale_check_in_days`, sorted by slug ascending. The other section selects exactly one stalest project; this section selects all that exceed the threshold. For each project with `staleness_days > stale_check_in_days` (default 14, configurable in `<state>/config.yml` under `freshness.stale_check_in_days`), emit one line:
 
 ```
 [!] <slug> last touched <N>d ago — /needle-update <slug>
@@ -550,12 +551,14 @@ Algorithm:
 
 1. Read `<state>/overrides.jsonl` line-by-line. Each line is a JSON object with at least `date`, `picked_by_skill`, and `overrode_to` fields. Skip blank lines and lines that fail to parse.
 2. Filter to entries where `today - date <= 7` days (calendar days; `today` is the engine's current date).
-3. Group by `picked_by_skill` (the project slug portion — split the value at `/` and take the part before the slash; e.g. `book/chapter-3-to-editor` → `book`).
+3. Group by `picked_by_skill` (the project slug portion — split the value at `/` and take the part before the slash; e.g. `book/chapter-3-to-editor` → `book`). If `picked_by_skill` (or `overrode_to` in step 6) contains no `/`, treat the entire value as the slug — no outcome-shorthand recorded.
 4. For each `picked_by_skill` project group, count the number of overrides in the last 7 days. If any single source project's count is `>= 3`, that project has a drift pattern.
-5. If multiple projects exceed the threshold, pick the one with the highest count. Break ties alphabetically by slug.
-6. Compute the recommended-vs-picked counts:
-   - `recommended_count` = number of overrides in the last 7 days where `picked_by_skill` (slug part) equals the drifted project. This is the count of times the engine recommended this project AND the user overrode away from it.
-   - `picked_count` = number of overrides in the last 7 days where `overrode_to` (slug part) equals the drifted project. This is the count of times the user picked this project (regardless of what the engine recommended).
+5. From the projects that exceed the threshold:
+   5a. The drifted project is the one with the highest override count.
+   5b. If multiple projects tie for the highest count, break ties alphabetically by slug (ascending).
+6. Compute the recommended-vs-picked counts for the drifted project (the slug from step 5; call it `D`):
+   - `recommended_count` = count of last-7-days entries where `picked_by_skill`'s slug-part equals `D`. (Reads as: "the engine recommended `D` this many times and the user overrode away.")
+   - `picked_count` = count of last-7-days entries where `overrode_to`'s slug-part equals `D`. (Reads as: "the user picked `D` this many times — this is asymmetric to `recommended_count`; for a project the user keeps avoiding, this will often be 0.")
 7. Emit exactly one line:
 
 ```
@@ -568,4 +571,4 @@ Trigger gating:
 - In the brief renderer (`## Render the brief`): include the drift line ONLY if today is Sunday AND a pattern was detected.
 - In the status view (`## Status view`): always include the drift line when a pattern is detected, regardless of day-of-week.
 
-If no project's count reaches the `>= 3` threshold, no drift pattern exists — emit no line. The phrasing `recommended Xx, picked Yx` reads as "the engine recommended this project X times and you (the user) actually picked it Y times" — when the user keeps overriding the engine's recommendation, `Y` will be small (often 0) and `X` will be large.
+If no project's count reaches the `>= 3` threshold, no drift pattern exists — emit no line.
