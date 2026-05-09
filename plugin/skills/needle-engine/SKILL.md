@@ -338,6 +338,14 @@ Spacing rules (apply mechanically — do not deviate):
 
 Do not wrap the output in code fences. Do not add a postamble. The literal first character is `#`; the final character is the last character of the last rendered line followed by a single `\n`.
 
+## Write today.md
+
+Writing `<state>/today.md` is the only state-modifying action the engine performs in the brief-rendering flow. Do not modify any project file, override file, or other registry state during this flow.
+
+After rendering the brief, write the full output to `<state>/today.md` (overwrite). The header line `# Move the Needle — YYYY-MM-DD` is the canonical date marker for cache freshness.
+
+This applies to both the normal-path brief and the No-clean-pick fallback message — both are pinned by today.md's header date for cache freshness. The fallback's first line is `# Move the Needle — <YYYY-MM-DD today>` (verify in the No clean pick section above), so the same canonical-marker rule applies.
+
 ## Final reminder — read before emitting any character
 
 You are rendering a brief or a fallback message. Both have output discipline. **Both are pure text artifacts pinned by tests.**
