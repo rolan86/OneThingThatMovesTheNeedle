@@ -589,9 +589,25 @@ Compute today's pick (same as `/needle`'s live path — parse the registry, scor
 
 ### Numeric formatting
 
-All numeric values use exactly 2 decimal places. Use standard rounding (half-to-even or half-up — both yield the same result for fixture data). Examples: `0.55`, `0.40`, `0.00`, `1.00`. No trailing zero stripping.
+**Numeric computation rules (Why view):**
 
-The `score:` row at the top of each block equals the sum of the component contributions: `(shipping_proximity × weight_factor × status_factor) + momentum_bonus + deadline_bonus`. The shown components must algebraically reconstruct the score. If they don't (due to rounding), show the score with 2-decimal precision regardless — but make the components honest (not fudged to back-fit the score).
+1. Compute every factor and bonus from raw values:
+   - `shipping_proximity = steps_done / max(steps_total, 1)`
+   - `weight_factor = weight / 3`
+   - `status_factor = 1.0` if status is `in-progress`, else `0.7` if `planned`
+   - `momentum_bonus = 0.15` if recent activity, else `0.0`
+   - `deadline_bonus = clamp((deadline_window_days - days_until_due) / deadline_window_days, 0, 1) × deadline_bonus_max` (or 0 if no due date)
+
+2. Compute the composite score from raw values:
+   `raw_score = (shipping_proximity × weight_factor × status_factor) + momentum_bonus + deadline_bonus`
+
+3. Round each component to 2 decimals INDEPENDENTLY for display.
+
+4. Round `raw_score` to 2 decimals INDEPENDENTLY for display — do NOT compute the displayed score from the displayed (already-rounded) components.
+
+5. **Accept that displayed components may not arithmetically sum to the displayed score** due to rounding. The components are honest (rounded from raw); the score is honest (rounded from raw). They may differ in the second decimal by at most 0.01-0.02 in pathological cases. This is correct, not a bug.
+
+Use standard half-to-even or half-up rounding (both yield identical results for fixture data here). No trailing-zero stripping. Examples: `0.55`, `0.40`, `0.00`, `1.00`.
 
 ### Header and picked-line
 

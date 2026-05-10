@@ -51,8 +51,15 @@ strip_date() {
 }
 
 # Compare against expected-<MODE>.md if it exists, else fall back to expected.md.
+# Warn (only for brief mode) if both files exist — existing brief fixtures use plain
+# expected.md, so an accidental expected-brief.md would silently shadow them in CI.
+# For non-brief modes, having both is intentional (e.g. single-clear-winner has
+# expected.md for brief and expected-why.md for why) — no warning needed.
 EXPECTED_MODE="$REPO_ROOT/tests/fixtures/$FIXTURE/expected-$MODE.md"
 EXPECTED_DEFAULT="$REPO_ROOT/tests/fixtures/$FIXTURE/expected.md"
+if [ -f "$EXPECTED_MODE" ] && [ -f "$EXPECTED_DEFAULT" ] && [ "$MODE" = "brief" ]; then
+  echo "[!] Both $EXPECTED_MODE and $EXPECTED_DEFAULT exist for brief mode. Using $EXPECTED_MODE; consider deleting one to avoid shadowing." >&2
+fi
 if [ -f "$EXPECTED_MODE" ]; then
   EXPECTED="$EXPECTED_MODE"
 else
