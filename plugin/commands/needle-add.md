@@ -3,6 +3,8 @@ name: needle-add
 description: Register a new project (code or non-code) into the move-the-needle registry. Interactive — prompts for name, root path (or null for non-code), north-star, weight, and a first outcome. Writes a new file under $HOME/.claude/move-the-needle/projects/<slug>.md. Use /needle-update to modify an existing project.
 ---
 
+If `$HOME/.claude/move-the-needle/config.yml` does not exist, emit `move-the-needle isn't set up yet. Run /needle-setup.` and exit. Do not proceed with the rest of this command.
+
 Guide the user through registering a project:
 
 1. Ask for the project **name** (display name, e.g. "APEX" or "Book draft"). Derive a `slug` (lowercase, hyphens, no special chars) and confirm. If the derived slug is empty after normalization or already exists in `$HOME/.claude/move-the-needle/projects/`, ask the user to supply one explicitly.

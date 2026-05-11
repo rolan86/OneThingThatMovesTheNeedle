@@ -702,3 +702,121 @@ When this case fires, do NOT emit the picked-line, do NOT emit any `### <project
 - Single trailing newline after the final bullet (or after the last candidate's `rationale:` row if Filtered out is omitted).
 
 The brief ends with a single `\n` after the last non-blank line. No trailing blank lines, no postamble, no code fences.
+
+## Setup flow (invoked by /needle-setup)
+
+Output discipline applies to this flow in conversational mode: emit only the wizard prompts, status messages, and final confirmation. The wizard is interactive — it asks the user questions and reports the result. No preamble before the first prompt; no postamble after the final confirmation; no narration of internal reasoning. State-mutation actions (mkdir, file writes, launchctl invocations) happen via the Bash tool.
+
+**Bash tool required.** This flow performs filesystem and launchctl operations. If invoked without Bash tool access (rare — `/needle-setup` is interactive, so Bash should be available), emit: `Setup flow requires Bash tool access — please run /needle-setup again with Bash enabled.` and exit.
+
+When `/needle-setup` activates the engine:
+
+1. Run `uname -s` via the Bash tool. Strip any trailing whitespace. If the result is not exactly `Darwin`, emit: `v1 supports macOS only. Linux/Windows are scaffolded for v2 — see plugin/scheduler/{linux,windows}/README-coming-soon.md.` Exit. Don't proceed to any subsequent step.
+
+2. Check whether `<state>/config.yml` exists (where `<state>` is `$HOME/.claude/move-the-needle`). If it exists, ask: `Setup has run before (config.yml exists at <state>/config.yml). Re-run? (y/n)` and parse the response with the same y/edit/n allowlists as Update flow's step 6: `y`/`Y`/`yes` proceeds; `n`/`N`/`no`/`nope` exits with `Setup not re-run. Existing config preserved.`; anything else re-prompts. (No `edit` branch for this binary question.)
+
+3. Ask: `Where do you keep your project repos? [default: $HOME/Desktop/Projects]` (substitute the literal `$HOME` value, e.g. `/Users/foo/Desktop/Projects`). Accept the default on empty input. After collecting the answer, verify the path exists via `test -d <path>`. If it doesn't exist, ask: `Path '<path>' doesn't exist. Create it? (y/n)` — on y, run `mkdir -p <path>`; on n, ask for a different path. Loop until the path exists.
+
+4. Ask: `Cron run time — hour (0-23) [default 7]:` and parse as integer in [0, 23]. Re-prompt on invalid input. Then: `Cron run time — minute (0-59) [default 0]:` and parse as integer in [0, 59]. Re-prompt on invalid input.
+
+5. Create the directory tree:
+
+   ```bash
+   mkdir -p "$HOME/.claude/move-the-needle/projects" "$HOME/.claude/move-the-needle/logs"
+   ```
+
+   `mkdir -p` is idempotent and won't error if the directories already exist (re-run case from step 2).
+
+6. Write `<state>/config.yml` using this schema (replace `<projects_root>`, `<hour>`, `<minute>` with the user's answers):
+
+   ```yaml
+   ranking:
+     tiebreak_window: 0.10
+     momentum_bonus: 0.15
+     deadline_window_days: 14
+     deadline_bonus_max: 0.40
+     confidence_floor: 0.40
+     status_factor_planned: 0.7
+   freshness:
+     briefing_ttl_hours: 12
+     stale_check_in_days: 14
+   discovery:
+     projects_root: <projects_root>
+   schedule:
+     hour: <hour>
+     minute: <minute>
+   ```
+
+   **Preserve existing keys:** If `<state>/config.yml` already exists (re-run case), read it first. Any top-level key (or nested key) the user added by hand that's NOT in this schema must be preserved verbatim in the rewrite. Use YAML round-trip parsing (read → merge → write) rather than text-template substitution. If round-trip parsing fails (malformed YAML, parser unavailable), back up the existing file to `<state>/config.yml.bak-<timestamp>` and write the fresh schema; tell the user: `Existing config.yml was unparseable; backed up to <path>; wrote fresh config. Please merge any custom keys from the backup manually.`
+
+7. Copy refresh.sh from the plugin source to the state directory. The plugin's path may vary depending on installation method (cache, marketplace, or dev symlink). Best practice: find refresh.sh via `dirname` of this SKILL.md's path:
+
+   ```bash
+   # The SKILL.md file lives at $PLUGIN_ROOT/skills/needle-engine/SKILL.md.
+   # Compute $PLUGIN_ROOT relative to the running command's directory, OR rely on
+   # the well-known installed location.
+
+   SOURCE="$HOME/.claude/plugins/move-the-needle/scheduler/macos/refresh.sh"
+   if [ ! -f "$SOURCE" ]; then
+     SOURCE=$(find "$HOME/.claude/plugins" -name refresh.sh -path "*move-the-needle*macos*" -type f 2>/dev/null | head -1)
+   fi
+   if [ -z "$SOURCE" ] || [ ! -f "$SOURCE" ]; then
+     echo 'Could not locate refresh.sh. Setup aborted.' >&2
+     exit 1
+   fi
+   cp "$SOURCE" "$HOME/.claude/move-the-needle/refresh.sh"
+   chmod +x "$HOME/.claude/move-the-needle/refresh.sh"
+   ```
+
+   Verify the copy succeeded and the exec bit is set.
+
+8. Render the plist from the template at the same plugin location:
+
+   ```bash
+   TEMPLATE="$(dirname "$SOURCE")/plist.template"  # same directory as refresh.sh
+   PLIST="$HOME/Library/LaunchAgents/com.move-the-needle.morning.plist"
+   mkdir -p "$HOME/Library/LaunchAgents"
+   sed -e "s|{{HOME}}|$HOME|g" \
+       -e "s|{{SCHEDULE_HOUR}}|<hour>|g" \
+       -e "s|{{SCHEDULE_MINUTE}}|<minute>|g" \
+       "$TEMPLATE" > "$PLIST"
+   ```
+
+   Verify the rendered plist with `plutil -lint "$PLIST"`. If lint fails, emit the lint output and exit.
+
+9. Bootstrap the launchd job:
+
+   ```bash
+   # Tear down any pre-existing instance (idempotent — won't error if absent)
+   launchctl bootout "gui/$UID/com.move-the-needle.morning" 2>/dev/null || true
+
+   # Bootstrap the new plist
+   if ! launchctl bootstrap "gui/$UID" "$PLIST"; then
+     echo 'launchctl bootstrap failed. Check the plist and try again. Setup aborted at step 9.' >&2
+     exit 1
+   fi
+
+   # Verify with a print
+   launchctl print "gui/$UID/com.move-the-needle.morning" | head -20
+   ```
+
+   The `head -20` output is informational — show it to the user as confirmation. Don't let `head`'s SIGPIPE behavior interact with `set -euo pipefail`; if needed, use `launchctl print ... | head -20 || true`.
+
+10. Run a dry-run of refresh.sh:
+
+    ```bash
+    bash "$HOME/.claude/move-the-needle/refresh.sh"
+    ```
+
+    Note: refresh.sh exits 0 silently if the projects directory is empty (which it will be on first-time setup). That's expected — surface the exit code:
+
+    ```bash
+    rc=$?
+    if [ "$rc" -eq 0 ]; then
+      echo 'Dry-run completed (exit 0). Empty registry is expected on first setup; today.md will be created after /needle-add.'
+    else
+      echo "Dry-run failed (exit $rc). Check the log at $HOME/.claude/move-the-needle/logs/refresh-$(date +%F).log." >&2
+    fi
+    ```
+
+11. Emit: `Setup complete. Run /needle-add <path-or-name> to register your first project.` Exit successfully.
