@@ -713,7 +713,7 @@ When `/needle-setup` activates the engine:
 
 1. Run `uname -s` via the Bash tool. Strip any trailing whitespace. If the result is not exactly `Darwin`, emit: `v1 supports macOS only. Linux/Windows are scaffolded for v2 — see plugin/scheduler/{linux,windows}/README-coming-soon.md.` Exit. Don't proceed to any subsequent step.
 
-2. Check whether `<state>/config.yml` exists (where `<state>` is `$HOME/.claude/move-the-needle`). If it exists, ask: `Setup has run before (config.yml exists at <state>/config.yml). Re-run? (y/n)` and parse the response with the same y/edit/n allowlists as Update flow's step 6: `y`/`Y`/`yes` proceeds; `n`/`N`/`no`/`nope` exits with `Setup not re-run. Existing config preserved.`; anything else re-prompts. (No `edit` branch for this binary question.)
+2. Check whether `<state>/config.yml` exists (where `<state>` is `$HOME/.claude/move-the-needle`). If it exists, ask: `Setup has run before (config.yml exists at <state>/config.yml). Re-run will rewrite config.yml and reinstall the launchd job with the new schedule. Re-run? (y/n)` and parse the response with the same y/edit/n allowlists as Update flow's step 6: `y`/`Y`/`yes` proceeds; `n`/`N`/`no`/`nope` exits with `Setup not re-run. Existing config preserved.`; anything else re-prompts. (No `edit` branch for this binary question.)
 
 3. Ask: `Where do you keep your project repos? [default: $HOME/Desktop/Projects]` (substitute the literal `$HOME` value, e.g. `/Users/foo/Desktop/Projects`). Accept the default on empty input. After collecting the answer, verify the path exists via `test -d <path>`. If it doesn't exist, ask: `Path '<path>' doesn't exist. Create it? (y/n)` — on y, run `mkdir -p <path>`; on n, ask for a different path. Loop until the path exists.
 
@@ -747,7 +747,56 @@ When `/needle-setup` activates the engine:
      minute: <minute>
    ```
 
-   **Preserve existing keys:** If `<state>/config.yml` already exists (re-run case), read it first. Any top-level key (or nested key) the user added by hand that's NOT in this schema must be preserved verbatim in the rewrite. Use YAML round-trip parsing (read → merge → write) rather than text-template substitution. If round-trip parsing fails (malformed YAML, parser unavailable), back up the existing file to `<state>/config.yml.bak-<timestamp>` and write the fresh schema; tell the user: `Existing config.yml was unparseable; backed up to <path>; wrote fresh config. Please merge any custom keys from the backup manually.`
+   **Handling existing config.yml (re-run case):** If `<state>/config.yml` does not exist (first-time setup), write the fresh schema directly via text-template substitution — substitute the user's `<projects_root>`, `<hour>`, `<minute>` into the schema above and write to disk. No round-trip needed.
+
+   If `<state>/config.yml` already exists (re-run case), preserve any user-added top-level or nested keys that aren't in the schema above. Use this concrete approach:
+
+   ```bash
+   # Try Python+PyYAML for round-trip. If PyYAML is not installed, fall back.
+   if python3 -c 'import yaml' 2>/dev/null; then
+     python3 <<'PY' "$HOME/.claude/move-the-needle/config.yml" "<projects_root>" <hour> <minute>
+   import sys, yaml, pathlib
+   path = pathlib.Path(sys.argv[1])
+   projects_root, hour, minute = sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+   with path.open() as f:
+       existing = yaml.safe_load(f) or {}
+   # Merge: schema defaults + user's overrides + user's extra keys
+   schema = {
+     'ranking': {'tiebreak_window': 0.10, 'momentum_bonus': 0.15,
+                 'deadline_window_days': 14, 'deadline_bonus_max': 0.40,
+                 'confidence_floor': 0.40, 'status_factor_planned': 0.7},
+     'freshness': {'briefing_ttl_hours': 12, 'stale_check_in_days': 14},
+     'discovery': {'projects_root': projects_root},
+     'schedule': {'hour': hour, 'minute': minute},
+   }
+   # Deep-merge: schema as the floor, existing as overrides on top.
+   def merge(a, b):
+       for k, v in b.items():
+           if isinstance(v, dict) and isinstance(a.get(k), dict):
+               merge(a[k], v)
+           else:
+               a[k] = v
+       return a
+   # Start from schema, overlay existing (so existing user keys win, but new
+   # schema keys still appear)
+   merged = merge(dict(schema), existing)
+   # Force the three user-answered values to the wizard's new answers (override
+   # anything in existing config that conflicts)
+   merged['discovery']['projects_root'] = projects_root
+   merged['schedule']['hour'] = hour
+   merged['schedule']['minute'] = minute
+   with path.open('w') as f:
+       yaml.safe_dump(merged, f, sort_keys=False, default_flow_style=False)
+   PY
+   else
+     # PyYAML unavailable — fall back to backup-and-rewrite.
+     cp "$HOME/.claude/move-the-needle/config.yml" "$HOME/.claude/move-the-needle/config.yml.bak-$(date +%s)"
+     # Then write the fresh schema via text-template substitution (same as first-time path above).
+     # Tell the user: "PyYAML not available; existing config.yml was backed up to <path>. Any custom keys you added need to be merged manually."
+   fi
+   ```
+
+   The Python path preserves the user's custom keys cleanly. The fallback path (PyYAML missing) is informational, not catastrophic — the user is told exactly what happened and where the backup is.
 
 7. Copy refresh.sh from the plugin source to the state directory. The plugin's path may vary depending on installation method (cache, marketplace, or dev symlink). Best practice: find refresh.sh via `dirname` of this SKILL.md's path:
 
@@ -797,10 +846,10 @@ When `/needle-setup` activates the engine:
    fi
 
    # Verify with a print
-   launchctl print "gui/$UID/com.move-the-needle.morning" | head -20
+   launchctl print "gui/$UID/com.move-the-needle.morning" | head -20 || true
    ```
 
-   The `head -20` output is informational — show it to the user as confirmation. Don't let `head`'s SIGPIPE behavior interact with `set -euo pipefail`; if needed, use `launchctl print ... | head -20 || true`.
+   The `head -20` output is informational — show it to the user as confirmation. The `|| true` is unconditional defense against SIGPIPE: if `head` closes the pipe before `launchctl print` finishes writing, the failed-pipe exit code would otherwise interact with `set -euo pipefail` (if the LLM has wrapped this in a strict-mode script) and abort the wizard.
 
 10. Run a dry-run of refresh.sh:
 
