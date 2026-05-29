@@ -44,6 +44,32 @@ The brief is a deterministic structured artifact. Its bytes are pinned by tests.
 
 Triple-backtick blocks shown in this SKILL.md are quoting the literal text to emit — do NOT include the backticks themselves in your output.
 
+## Run mode
+
+The engine runs in one of two modes. Mode is determined by a strict, deterministic rule — not by inference.
+
+**Mode detection (hard rule):**
+- If the invoking prompt contains the literal token `non-interactively` (the exact string), mode = **cron**.
+- Otherwise, mode = **interactive**.
+
+This token is emitted verbatim by `scheduler/macos/refresh.sh` (see spec §8.2 / Task 16). Interactive command invocations from `/needle`, `/needle-update`, etc. never include it. When in doubt, default to cron — the read-only stance is always safe.
+
+**File write permissions by mode:**
+
+| Path | Interactive | Cron |
+|---|---|---|
+| `<state>/today.md` | yes (overwrite) | yes (overwrite) |
+| `<state>/logs/refresh-*.log` | n/a (logged by refresh.sh, not the engine) | n/a (same) |
+| `<state>/projects/*.md` | yes, only after explicit user `y` confirmation | **NEVER** |
+| `<state>/overrides.jsonl` | yes (append, on `/needle-pick`) | **NEVER** |
+| `<state>/config.yml` | yes, only via `/needle-setup` | **NEVER** |
+
+In **cron mode**, the engine MUST limit its writes to `<state>/today.md`. Any branch that proposes a registry edit (Update flow, Override flow) is unreachable in cron mode — the entry points for those are slash commands, which never trigger from `refresh.sh`.
+
+**Defensive guard:** if a future change ever causes the engine to attempt a write to any path NOT in the cron column of the table during cron mode, the engine MUST abort that write, log a one-line violation marker (`[!] cron-mode write violation: <path>`) to stdout (which lands in `<state>/logs/refresh-*.log`), and continue with the rest of the briefing. Never silently skip — the log entry is how the human sees the breach.
+
+The violation marker `[!] cron-mode write violation: <path>` MUST appear in the brief output (not as a separate log entry — there is no separate engine log file). Since refresh.sh captures stdout to `<state>/logs/refresh-<date>.log`, the marker lands there alongside the rest of the brief. The brief continues — do not abort the whole run.
+
 ## Inputs
 
 - State directory: `$HOME/.claude/move-the-needle/` by default; honor `STATE` env var if set.
@@ -343,7 +369,7 @@ Do not wrap the output in code fences. Do not add a postamble. The literal first
 
 ## Write today.md
 
-Writing `<state>/today.md` is the engine's only state-modifying action during brief rendering. Do not write or modify any other file in the brief-rendering flow — no project files, no override jsonl, no config. The command dispatcher (`plugin/commands/needle.md`) is responsible for invoking the engine only in flows where this rule is appropriate; trust the dispatcher and obey this rule unconditionally.
+Writing `<state>/today.md` is the engine's only state-modifying action during brief rendering. Do not write or modify any other file in the brief-rendering flow — no project files, no override jsonl, no config. The command dispatcher (`plugin/commands/needle.md`) is responsible for invoking the engine only in flows where this rule is appropriate; trust the dispatcher and obey this rule unconditionally. See `## Run mode` for the full write-permission matrix and the cron-mode defensive guard.
 
 After rendering the brief, write the full output to `<state>/today.md` (overwrite). The header line `# Move the Needle — YYYY-MM-DD` is the canonical date marker for cache freshness.
 
@@ -362,6 +388,8 @@ Specifically — if the actual computed date differs from a fixture's expected d
 Specifically — do not preface your output with "I'll read the registry and compute the pick" or "The user invoked the engine in non-interactive mode" or any other narration. The first character is `#`. Always.
 
 ## Update flow (invoked by /needle-update)
+
+This flow is interactive-only — see `## Run mode`. It is never reached from cron because cron invokes only the brief-rendering path.
 
 Output discipline still applies during this flow but in a different mode: emit only the prompts and confirmation messages literally as written in the steps below. No preamble before the first prompt; no postamble after the final confirmation; no narration of what you're doing internally. The user is having a conversation, not reading a transcript of your reasoning.
 
@@ -405,6 +433,8 @@ When `/needle-update [project]` activates the engine:
 10. Confirm: `Applied. last_check_in → <today>. /needle to see how it affects today's pick.`
 
 ## Override flow (invoked by /needle-pick)
+
+This flow is interactive-only — see `## Run mode`. It is never reached from cron because cron invokes only the brief-rendering path. The `<state>/overrides.jsonl` append in step 4 happens before user confirmation, but that's an interactive-mode write — cron never reaches step 4.
 
 Output discipline still applies during this flow but in a different mode: emit only the prompts and confirmation messages literally as written in the steps below. No preamble before the first prompt; no postamble after the final confirmation; no narration of what you're doing internally. The user is having a conversation, not reading a transcript of your reasoning.
 
@@ -705,6 +735,8 @@ The brief ends with a single `\n` after the last non-blank line. No trailing bla
 
 ## Setup flow (invoked by /needle-setup)
 
+This flow is interactive-only — see `## Run mode`. It writes `<state>/config.yml`, copies refresh.sh, installs the plist. None of these happen from cron.
+
 Output discipline applies to this flow in conversational mode: emit only the wizard prompts, status messages, and final confirmation. The wizard is interactive — it asks the user questions and reports the result. No preamble before the first prompt; no postamble after the final confirmation; no narration of internal reasoning. State-mutation actions (mkdir, file writes, launchctl invocations) happen via the Bash tool.
 
 **Bash tool required.** This flow performs filesystem and launchctl operations. If invoked without Bash tool access (rare — `/needle-setup` is interactive, so Bash should be available), emit: `Setup flow requires Bash tool access — please run /needle-setup again with Bash enabled.` and exit.
@@ -871,6 +903,8 @@ When `/needle-setup` activates the engine:
 11. Emit: `Setup complete. Run /needle-add <path-or-name> to register your first project.` Exit successfully.
 
 ## Uninstall flow (invoked by /needle-uninstall)
+
+This flow is interactive-only — see `## Run mode`.
 
 Output discipline applies to this flow in conversational mode: emit only the confirmation question for state deletion, the operation status messages, and the final confirmation. No preamble before the first output; no postamble after the final confirmation; no narration of internal reasoning. Filesystem and launchctl operations happen via the Bash tool.
 
