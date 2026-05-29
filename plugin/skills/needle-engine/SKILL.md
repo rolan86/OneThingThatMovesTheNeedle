@@ -23,6 +23,7 @@ The very last character you emit MUST be the final character of the brief's last
    - `Below is the brief:`
    - `I've computed today's needle pick. Alpha wins on alphabetical tiebreak.`
    - `The user's task explicitly invokes the needle engine in non-interactive mode...`
+   - `Confirmed deterministically: root path is **absent** (so the canonical git command fails)...` — when an error path fires (missing root, malformed YAML, etc.), the discovery is recorded as an entry in the `errors` list and surfaced via the brief's `[!] errors: <count>` line. Do NOT narrate the discovery before the brief; the count line is the entire user-facing signal.
 2. **No `★ Insight` callouts.** Do NOT emit blocks of the form ``` `★ Insight ────────...` ``` followed by bullet-point analysis followed by ``` `─────...` ```. This is a strong default behavior in some sessions; suppress it. Forbidden:
    ```
    `★ Insight ─────────────────────────────────────`
