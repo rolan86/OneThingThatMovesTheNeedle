@@ -869,3 +869,21 @@ When `/needle-setup` activates the engine:
     ```
 
 11. Emit: `Setup complete. Run /needle-add <path-or-name> to register your first project.` Exit successfully.
+
+## Uninstall flow (invoked by /needle-uninstall)
+
+Output discipline applies to this flow in conversational mode: emit only the confirmation question for state deletion, the operation status messages, and the final confirmation. No preamble before the first output; no postamble after the final confirmation; no narration of internal reasoning. Filesystem and launchctl operations happen via the Bash tool.
+
+**Bash tool required** (launchctl, rm). If invoked without Bash tool access, emit `Uninstall flow requires Bash tool access — please run /needle-uninstall again with Bash enabled.` and exit.
+
+When `/needle-uninstall` activates the engine:
+
+1. Run `launchctl bootout 'gui/$UID/com.move-the-needle.morning' 2>/dev/null || true`. This tears down any running launchd instance. The `|| true` swallows the non-zero exit code if no such service is loaded (e.g. fresh install never ran, or already uninstalled). The `2>/dev/null` swallows stderr too. Always succeed.
+
+2. Run `rm -f "$HOME/Library/LaunchAgents/com.move-the-needle.morning.plist"`. The `-f` flag swallows the not-found error. Always succeed.
+
+3. Determine `<state>` (= `$HOME/.claude/move-the-needle` — do NOT honor `STATE` env var here; uninstall is always about the canonical user-level state directory). Then ask: `Also delete state directory at <state> (projects, override log, today.md, logs)? (y/n)`. **Default is `n`** — i.e. if the user just presses Enter or types something ambiguous, treat as `n` and preserve state. Parse with allowlists: `y`/`Y`/`yes` proceeds to step 4; `n`/`N`/`no`/`nope` (or empty/ambiguous) skips to step 5.
+
+4. On `y` from step 3: run `rm -rf "$HOME/.claude/move-the-needle"`. **Safety check before executing:** verify the path resolves to exactly `$HOME/.claude/move-the-needle` (no symlink resolution surprises, no shell-expansion to `/`). Use `realpath` if available, else trust `$HOME` as canonical. If the resolved path is not `$HOME/.claude/move-the-needle` (or a direct child of `.claude/`), emit `Refusing to delete unexpected path: <resolved>. Manual cleanup required.` and skip to step 5 without deleting.
+
+5. Emit: `Uninstalled. Plugin source at \`~/.claude/plugins/move-the-needle\` is untouched — remove with \`/plugin remove move-the-needle\` if desired.` Exit successfully.
