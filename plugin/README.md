@@ -19,7 +19,7 @@ A portfolio prioritizer for Claude Code. You register your projects (code repos 
    cd ~/code/move-the-needle
    ```
 
-2. Run the symlink installer. It creates `~/.claude/plugins/move-the-needle` as a symlink to the `plugin/` directory in your clone, so `git pull` is the upgrade path:
+2. Run the symlink installer. It creates `~/.claude/plugins/move-the-needle` as a symlink to the `plugin/` directory in your clone, so `git pull` is the upgrade path; the script refuses to overwrite an existing non-symlink at that path:
 
    ```bash
    ./scripts/install-symlink.sh
@@ -53,8 +53,8 @@ Where do you keep your project repos? [default: /Users/you/Desktop/Projects]
 > (enter)
 Cron run time — hour (0-23) [default 7]: 7
 Cron run time — minute (0-59) [default 0]: 0
-Setup complete. Launchd job com.move-the-needle.morning installed.
-Dry-run brief written to ~/.claude/move-the-needle/today.md.
+Dry-run completed (exit 0). Empty registry is expected on first setup; today.md will be created after /needle-add.
+Setup complete. Run /needle-add <path-or-name> to register your first project.
 
 > /needle-add
 Project name: APEX
@@ -90,12 +90,12 @@ Later that day, after you ship one of the steps:
 ```
 > /needle-update apex
 Current outcomes for apex:
-  1. Wire auth to Stripe checkout (in-progress, due 2026-06-10) — 2 steps remaining
-Which outcome? 1
-Mark a step done? y
-Which step? 1
-Anything else? n
-Updated apex. last_check_in → 2026-05-30. Steps remaining: 1.
+  - Wire auth to Stripe checkout (in-progress, due 2026-06-10, 0/2 steps done)
+What's changed since 2026-05-23?
+> Finished wiring auth to Stripe checkout — shipped.
+Proposed change: apex.md — Wire auth to Stripe checkout: status in-progress → done, move to ## Archived.
+(y/edit/n) y
+Applied. last_check_in → 2026-05-30. /needle to see how it affects today's pick.
 ```
 
 ## Commands
