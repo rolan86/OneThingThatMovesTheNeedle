@@ -9,6 +9,7 @@ A portfolio prioritizer for Claude Code. You register your projects (code repos 
 - macOS (Linux/Windows in v2)
 - Claude Code CLI (`claude` on `PATH`)
 - `git` (used to read commit activity from code projects)
+- Claude Code must be authenticated (run `claude` once interactively before `/needle-setup`, so cron-mode `claude -p` calls won't hit an auth wall on the first morning fire).
 
 ## Install
 
@@ -104,8 +105,8 @@ Applied. last_check_in → 2026-05-30. /needle to see how it affects today's pic
 - `/needle-add` — Interactive wizard to register a new project (code or non-code).
 - `/needle-update [slug]` — Conversational refresh of a project's outcomes. Slug optional; defaults to the stalest active project.
 - `/needle-pick <slug> [reason | --silent]` — Override today's pick with a different project. May propose a one-line registry edit so the algorithm learns.
-- `/needle-status` — Portfolio view: every active project, last check-in age, current outcomes, plus any 7-day override-vs-pick drift patterns.
-- `/needle-why` — Full ranking debug view. Every candidate's score breakdown, plus filtered-out outcomes with reasons.
+- `/needle-status` — Portfolio view: every project, its outcomes, and stale-check-in nudges.
+- `/needle-why` — Show the full ranking math behind today's pick.
 - `/needle-setup` — One-time setup wizard. Writes config, installs the macOS launchd job, runs a dry-run refresh.
 - `/needle-uninstall` — Remove the launchd job and (optionally) the state directory. Plugin source stays in place.
 
@@ -113,12 +114,25 @@ Applied. last_check_in → 2026-05-30. /needle to see how it affects today's pic
 
 - Plugin source (symlink): `~/.claude/plugins/move-the-needle/`
 - State (config, projects, today.md, logs): `~/.claude/move-the-needle/`
+- Engine config (ranking weights, schedule): `~/.claude/move-the-needle/config.yml`
+- Cached daily brief: `~/.claude/move-the-needle/today.md`
+- `/needle-pick` override history (drives drift detection): `~/.claude/move-the-needle/overrides.jsonl`
 - Project registry: `~/.claude/move-the-needle/projects/<slug>.md`
 - Cron refresh script: `~/.claude/move-the-needle/refresh.sh`
 - LaunchAgent: `~/Library/LaunchAgents/com.move-the-needle.morning.plist`
 - Refresh logs: `~/.claude/move-the-needle/logs/refresh-<date>.log`
+- Raw launchd output (paired with refresh log): `~/.claude/move-the-needle/logs/launchd-stdout.log` and `launchd-stderr.log`
 
 The morning launchd job runs `refresh.sh`, which invokes `claude -p --allowed-tools Bash` to recompute today's brief and overwrite `today.md`. The `--allowed-tools Bash` flag is load-bearing: without it the engine can't run `git log` and the momentum bonus silently drops to zero.
+
+## Troubleshooting
+
+- **Launchd job didn't fire at 7am.** Check with `launchctl print gui/$UID/com.move-the-needle.morning`. If it's not listed, re-run `/needle-setup`.
+- **`/needle` shows yesterday's pick at noon.** `today.md` has a 12h TTL by default (`freshness.briefing_ttl_hours` in `config.yml`). Delete `~/.claude/move-the-needle/today.md` to force a recompute, or wait for the next cron fire.
+- **Engine emits `No clear pick today` every morning.** Your registry is probably stale. Run `/needle-update <slug>` on the projects you actually care about to refresh `last_check_in`.
+- **Brief never reflects recent commits.** The cron invocation needs `--allowed-tools Bash` to call `git log` for momentum scoring (see refresh.sh comment). If you customized refresh.sh, restore that flag.
+- **`claude -p` errors in the refresh log.** Check `~/.claude/move-the-needle/logs/refresh-<date>.log` and `launchd-stderr.log`. Most common cause: Claude Code auth expired. Run `claude` interactively to re-authenticate, then `launchctl kickstart gui/$UID/com.move-the-needle.morning` to retry.
+- **`/needle-setup` aborts with "non-symlink at destination".** Something else already exists at `~/.claude/plugins/move-the-needle/`. Remove or rename it, then re-run the symlink installer.
 
 ## Uninstall
 
