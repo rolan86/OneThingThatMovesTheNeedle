@@ -1,5 +1,7 @@
 # Move the Needle — 2026-05-29
 
+(haven't checked in on vidya in 30d — /needle-update vidya)
+
 **Today: book-draft — Chapter 5 to editor**
 
 1 step from done; weighted 4/5; you moved on this in the last week.

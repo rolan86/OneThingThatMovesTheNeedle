@@ -227,7 +227,7 @@ Fill in the placeholders as follows:
 - `<count> projects active` — count of projects where `status == "active"`. Use singular "project" when count is 1 (e.g. `1 project active`), plural "projects" otherwise.
 - `<count> outcomes in-progress` — count of outcomes (across all active projects) where `outcome.status == "in-progress"`. Use singular "outcome" when count is 1, plural "outcomes" otherwise.
 - `<stalest-project-slug> last touched <N>d ago` — **Stalest-project derivation:**
-  - For code projects (`type: code`, `root` set): use `max(last_check_in, last_commit_date)` where `last_commit_date` comes from `git -C <root> log --since=14.days --pretty=format:"%cs" -1` (or 0 days if git fails or no recent commit). The rationale: a code project with fresh commits but no `/needle-update` is "registry-stale," but the staleness signal should be softer than for a project with neither.
+  - For code projects (`type: code`, `root` set): use `max(last_check_in, last_commit_date)` where `last_commit_date` comes from `git -C <root> log --since=14.days --pretty=format:"%cs" -1`. If git fails or returns no commit in 14 days, treat `last_commit_date` as `last_check_in` (i.e. the max collapses to `last_check_in`). The rationale: a code project with fresh commits but no `/needle-update` is "registry-stale," but the staleness signal should be softer than for a project with neither.
   - For non-code projects (`root: null`): use `last_check_in` directly.
   - "Stalest" = oldest of these per-project staleness anchors. Compute `N` as `(today - staleness_anchor)` in whole calendar days.
   - Tiebreak among equally stale projects: alphabetical by slug.
@@ -236,6 +236,8 @@ Fill in the placeholders as follows:
 - In the "Suggested moves" block, use the stalest project's slug for both `/needle-update` and `/needle-pick`. Leave `/needle-add <name>` exactly as shown — `<name>` is a literal placeholder for the user to fill in.
 
 Render the "Suggested moves" lines in the exact order shown above (no reordering).
+
+**Suppression:** when this fallback fires, do not also emit the brief renderer's `## Staleness nudge` lines — the `registry probably stale` line above is the canonical signal.
 
 ## Render the brief
 
@@ -340,6 +342,8 @@ The fully assembled brief follows this template. Blank lines are significant —
 ```
 # Move the Needle — <YYYY-MM-DD today>
 
+(haven't checked in on <slug> in <N>d — /needle-update <slug>)    <-- OPTIONAL: omit this entire block (and the blank line below it) when no projects are stale. See ## Staleness nudge below.
+
 **Today: <project-slug> — <outcome-title>**
 
 <rationale sentence.>
@@ -358,6 +362,7 @@ Next:                                              <-- OPTIONAL: omit this entir
 The `<-- OPTIONAL: ...` annotations above are guidance for you, not literal output — never emit them. They mark which blocks vanish entirely (taking their surrounding blank lines with them) when their condition fails.
 
 Spacing rules (apply mechanically — do not deviate):
+- Staleness nudge block, optional: emit between H1 and pick line. Format and trigger conditions are in `## Staleness nudge` below. If no projects are stale, omit the block entirely AND the blank line that would have followed it (the H1 is then followed by one blank line then the pick line, as before).
 - Exactly one blank line between header and pick line.
 - Exactly one blank line between pick line and rationale sentence.
 - Exactly one blank line between rationale sentence and the Next block (whether multi-line or `Next: ship it.`). If the Next block is omitted entirely, do not leave a blank slot for it — the rationale sentence is followed directly by one blank line and then whichever block comes next (runners-up, errors, or end-of-brief). The "preceding blank line" rules below for runners-up and errors apply unchanged whether or not Next is present.
@@ -367,6 +372,36 @@ Spacing rules (apply mechanically — do not deviate):
 - The brief ends with a single trailing newline after the final non-blank line. No trailing blank lines.
 
 Do not wrap the output in code fences. Do not add a postamble. The literal first character is `#`; the final character is the last character of the last rendered line followed by a single `\n`.
+
+## Staleness nudge
+
+**Suppression rule.** This nudge fires ONLY in the normal brief-rendering path (when `## Render the brief` runs to completion). When the `## No clean pick` fallback fires instead, that section's `<stalest-project-slug> last touched <N>d ago — registry probably stale` line is the canonical staleness signal — do NOT also emit this nudge. The user sees one staleness message, not two.
+
+This nudge also does NOT apply to the Status view (`## Status view`), which has its own separate staleness format. The Status view's emit is unaffected by this section.
+
+When rendering the brief (and the suppression rule above does not apply), for each project where `staleness_days > stale_check_in_days` (default 14, configurable in `<state>/config.yml` under `freshness.stale_check_in_days`), include this line above the pick:
+
+```
+(haven't checked in on <slug> in <N>d — /needle-update <slug>)
+```
+
+Where `<N>` is `staleness_days` (calendar days, computed per `## No clean pick`'s Stalest-project derivation: code projects use `today - max(last_check_in, last_commit_date)`; non-code projects use `today - last_check_in`).
+
+If multiple projects are stale, list up to 3 lines (one per project), sorted by `staleness_days` DESC (stalest first), then alphabetically by slug for ties. Each line on its own — no blank lines between nudge lines, just newlines.
+
+**Placement in the brief.** Emit the staleness nudge lines IMMEDIATELY AFTER the H1 header and the blank line below it, and IMMEDIATELY BEFORE the pick line, with one blank line between the nudge block and the pick line.
+
+So the brief structure becomes:
+1. H1 header
+2. (blank line)
+3. (Staleness nudge lines, when present)
+4. (blank line, only if nudge lines were emitted)
+5. Pick line
+6. (rest of brief unchanged)
+
+If no projects are stale, omit the nudge block entirely — including its trailing blank line — so the H1 is followed directly by one blank line and then the pick line, as in the original template.
+
+Output discipline: the nudge lines are part of the brief's emit stream — the top-of-file Output discipline rules and the `## Render the brief` spacing rules apply unchanged. No code fences, no preamble, no narration.
 
 ## Write today.md
 
@@ -547,6 +582,8 @@ Compute `staleness_days` per project using the same per-project staleness-anchor
 ```
 
 List in slug-ascending order. Precede the block with one blank line (after the last project's outcomes). If zero stale projects, omit this section entirely (no header, no blank line).
+
+**Independent format:** the brief renderer's `## Staleness nudge` does NOT apply to the Status view. This status-view format above is canonical for `/needle-status`.
 
 ### Recent cron failure detection
 
