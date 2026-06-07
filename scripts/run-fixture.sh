@@ -10,15 +10,49 @@ if [ ! -d "$STATE" ]; then
   exit 1
 fi
 
+# Fixed-clock injection: freeze "today" so date-locked expected*.md fixtures stay
+# date-stable as the real wall-clock advances (mirrors the STATE override above).
+# The engine honors NEEDLE_TODAY for ALL registry date math (staleness, due, created,
+# last_check_in, recent-activity) per needle-engine SKILL.md ## Inputs.
+#
+# Resolution: per-mode override THEN default fallback. Why per-mode: why-mode
+# expected files were pinned on different dates than brief-mode for the same fixture
+# (e.g. clock=2026-05-07 for brief, clock-why=2026-05-10 for why), so a single clock
+# can't satisfy both. clock-<MODE> wins if present; otherwise the default `clock`
+# (used by brief mode and by any mode without a mode-specific file) applies.
+#
+# If no clock file exists, NEEDLE_TODAY is left unset and the engine uses the system
+# date; the strip_date H1 normalization below still prevents H1 drift (this is how the
+# `empty` fixture stays clean without a clock).
+CLOCK_MODE="$REPO_ROOT/tests/fixtures/$FIXTURE/clock-$MODE"
+CLOCK_DEFAULT="$REPO_ROOT/tests/fixtures/$FIXTURE/clock"
+if [ -f "$CLOCK_MODE" ]; then
+  CLOCK_FILE="$CLOCK_MODE"
+elif [ -f "$CLOCK_DEFAULT" ]; then
+  CLOCK_FILE="$CLOCK_DEFAULT"
+else
+  CLOCK_FILE=""
+fi
+# Both the NEEDLE_TODAY env var AND an inline prompt directive are used (mirroring how
+# STATE is passed both ways below): exporting the env var is the authoritative channel
+# per SKILL.md ## Inputs, and the inline restatement is a belt-and-suspenders for
+# prompts where the subprocess doesn't surface env vars to the model unprompted.
+NEEDLE_TODAY_DIRECTIVE=""
+if [ -n "$CLOCK_FILE" ]; then
+  NEEDLE_TODAY="$(head -n 1 "$CLOCK_FILE" | tr -d '[:space:]')"
+  export NEEDLE_TODAY
+  NEEDLE_TODAY_DIRECTIVE=" The NEEDLE_TODAY environment variable is set to $NEEDLE_TODAY; use that as \"today\" for ALL date arithmetic (staleness, due, created, last_check_in, recent-activity, the H1 date stamp) per needle-engine SKILL.md ## Inputs — do NOT use the system date."
+fi
+
 case "$MODE" in
   brief)
-    PROMPT="Run move-the-needle engine non-interactively. STATE=$STATE. Read state from \$STATE, projects from config.yml in that directory. Compute today's pick using the ranking algorithm in needle-engine SKILL.md. Render the brief-with-reasoning format. Write the result to stdout. Read-only on the registry — do not modify any project files."
+    PROMPT="Run move-the-needle engine non-interactively. STATE=$STATE. Read state from \$STATE, projects from config.yml in that directory. Compute today's pick using the ranking algorithm in needle-engine SKILL.md. Render the brief-with-reasoning format. Write the result to stdout. Read-only on the registry — do not modify any project files.$NEEDLE_TODAY_DIRECTIVE"
     ;;
   status)
-    PROMPT="Run the move-the-needle engine's Status view non-interactively. STATE=$STATE. Read state from \$STATE, projects from config.yml in that directory. Render the portfolio view per the '## Status view (invoked by /needle-status)' section in needle-engine SKILL.md. Write the result to stdout. Read-only on the registry — do not modify any project or state files."
+    PROMPT="Run the move-the-needle engine's Status view non-interactively. STATE=$STATE. Read state from \$STATE, projects from config.yml in that directory. Render the portfolio view per the '## Status view (invoked by /needle-status)' section in needle-engine SKILL.md. Write the result to stdout. Read-only on the registry — do not modify any project or state files.$NEEDLE_TODAY_DIRECTIVE"
     ;;
   why)
-    PROMPT="Run the move-the-needle engine's Why view non-interactively. STATE=$STATE. Read state from \$STATE, projects from config.yml in that directory. Render the score breakdown per the '## Why view (invoked by /needle-why)' section in needle-engine SKILL.md. Write the result to stdout. Read-only on the registry — do not modify any project or state files."
+    PROMPT="Run the move-the-needle engine's Why view non-interactively. STATE=$STATE. Read state from \$STATE, projects from config.yml in that directory. Render the score breakdown per the '## Why view (invoked by /needle-why)' section in needle-engine SKILL.md. Write the result to stdout. Read-only on the registry — do not modify any project or state files.$NEEDLE_TODAY_DIRECTIVE"
     ;;
   *)
     echo "Unknown mode: $MODE (expected 'brief', 'status', or 'why')" >&2

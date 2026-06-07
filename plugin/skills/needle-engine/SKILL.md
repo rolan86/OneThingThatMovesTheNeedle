@@ -78,6 +78,7 @@ The violation marker `[!] cron-mode write violation: <path>` is emitted to stdou
 - State directory: `$HOME/.claude/move-the-needle/` by default; honor `STATE` env var if set.
 - Config file: `<state>/config.yml`.
 - Project files: `<state>/projects/*.md`.
+- Today's date: if the `NEEDLE_TODAY` environment variable is set and is a valid `YYYY-MM-DD` string, use it as "today" for ALL date arithmetic (staleness, recent-activity windows, deadline bonuses, the H1 date stamp, the Sunday-drift check, the `created`/`last_check_in` comparisons). Otherwise use the system date. This override exists for deterministic fixture testing (mirrors the `STATE` override); it is never set in production.
 
 ## Empty registry
 
@@ -149,8 +150,8 @@ Both `momentum_bonus` and `deadline_bonus` are added to `score`; full canonical 
 
 For each project, determine `has_recent_activity`:
 
-- **Code project** (`type: code`, `root` set): use the Bash tool to run `git -C <root> log --since=7.days --pretty=oneline`. (`--since=7.days` is git's approxidate syntax — equivalent to `'7 days ago'`. Do not modify; this exact form is canonical for this skill.) If the output is non-empty, `has_recent_activity = true`. If the command fails (non-zero exit — e.g. not a repo, path doesn't exist, permission error), set `has_recent_activity = false` (no momentum bonus) and append a warning to the run's `errors` list, e.g. `[!] apex: root path /path/to/x is not a git repo — momentum_bonus = 0`. Do NOT fall back to the non-code formula — a code project that lost its repo is a configuration problem the user needs to know about, not silently substitute.
-- **Non-code project** (`root: null`): `has_recent_activity = (today - last_check_in) <= 7 days`. "Today" is the date the engine is running. Compute the difference as calendar days (not seconds).
+- **Code project** (`type: code`, `root` set): use the Bash tool to run `git -C <root> log --since=7.days --pretty=oneline`. (`--since=7.days` is git's approxidate syntax — equivalent to `'7 days ago'`. Do not modify; this exact form is canonical for this skill.) If the output is non-empty, `has_recent_activity = true`. If the command fails (non-zero exit — e.g. not a repo, path doesn't exist, permission error), set `has_recent_activity = false` (no momentum bonus) and append a warning to the run's `errors` list, e.g. `[!] apex: root path /path/to/x is not a git repo — momentum_bonus = 0`. Do NOT fall back to the non-code formula — a code project that lost its repo is a configuration problem the user needs to know about, not silently substitute. **NEEDLE_TODAY boundary:** the `NEEDLE_TODAY` override governs registry date math (`last_check_in`, `due`, `created`, staleness) but NOT this git-log momentum window — `git log --since=7.days` resolves against git's real clock and real commit history, which `NEEDLE_TODAY` cannot rewrite. So code-project momentum is NOT frozen by `NEEDLE_TODAY`; this is a known, accepted boundary, not a bug.
+- **Non-code project** (`root: null`): `has_recent_activity = (today - last_check_in) <= 7 days`. "Today" is resolved per ## Inputs (NEEDLE_TODAY override, else system date). Compute the difference as calendar days (not seconds).
 
 ```text
 momentum_bonus = 0.15 if has_recent_activity else 0
