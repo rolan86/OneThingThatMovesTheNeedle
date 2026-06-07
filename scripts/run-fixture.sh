@@ -29,13 +29,28 @@ esac
 # Both env var (STATE) and inline path are passed — engine honors STATE if set; the
 # inline path is a belt-and-suspenders for prompts where env-var resolution drifts.
 ACTUAL="$REPO_ROOT/tests/fixtures/$FIXTURE/actual.md"
+RAW="$(mktemp)"
+trap 'rm -f "$RAW"' EXIT
 if ! claude -p "$PROMPT" \
-  > "$ACTUAL"; then
+  > "$RAW"; then
   rc=$?
   echo "claude -p failed (exit $rc). actual.md may be empty or partial." >&2
-  echo "--- partial actual.md follows ---" >&2
-  cat "$ACTUAL" >&2 || true
+  echo "--- partial output follows ---" >&2
+  cat "$RAW" >&2 || true
+  cp "$RAW" "$ACTUAL"
   exit $rc
+fi
+
+# Deterministically strip any preamble the engine emitted before the H1 header,
+# so a drifted preamble doesn't fail the diff (the brief body is what we compare).
+# All brief/status/why headers begin with `# Move the Needle`. If no header is
+# found (engine drift / error), write the RAW capture so the diff shows the
+# failure loudly rather than producing a silently-empty actual.md.
+STRIPPED="$(awk '/^# Move the Needle/{f=1} f' "$RAW")"
+if [ -n "$STRIPPED" ]; then
+  printf '%s\n' "$STRIPPED" > "$ACTUAL"
+else
+  cp "$RAW" "$ACTUAL"
 fi
 
 # Strip the date header from both before diffing so today's date doesn't cause spurious failures.

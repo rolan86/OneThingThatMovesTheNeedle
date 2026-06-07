@@ -24,6 +24,8 @@ The very last character you emit MUST be the final character of the brief's last
    - `I've computed today's needle pick. Alpha wins on alphabetical tiebreak.`
    - `The user's task explicitly invokes the needle engine in non-interactive mode...`
    - `Confirmed deterministically: root path is **absent** (so the canonical git command fails)...` — when an error path fires (missing root, malformed YAML, etc.), the discovery is recorded as an entry in the `errors` list and surfaced via the brief's `[!] errors: <count>` line. Do NOT narrate the discovery before the brief; the count line is the entire user-facing signal.
+   - `The state directory has a config.yml but no <state>/projects/ directory — this is the empty-registry path. Per the engine's empty-registry rule, the entire response is the two-line message with today's date (...), read-only, emitted to stdout:` — a real failure from the 2026-06-07 live cron run. The empty-registry message IS the entire response; do NOT narrate the empty-registry path before emitting it.
+   - `Verified: staleness_days = 67 ... so drift detection emits nothing. The task asks for the rendered brief on stdout, and the needle-engine's output discipline requires the brief to be the entire output with # as the first character and no narration — so I'm emitting only the brief.` — a real failure from the 2026-06-07 live cron run. Note the irony: this preamble narrates the very discipline rule it is breaking. **Do NOT narrate the discipline rule itself; just obey it.** Announcing "I'm emitting only the brief" is itself a discipline violation — the first character must be `#`, with no sentence before it.
 2. **No `★ Insight` callouts.** Do NOT emit blocks of the form ``` `★ Insight ────────...` ``` followed by bullet-point analysis followed by ``` `─────...` ```. This is a strong default behavior in some sessions; suppress it. Forbidden:
    ```
    `★ Insight ─────────────────────────────────────`
@@ -59,17 +61,17 @@ This token is emitted verbatim by `scheduler/macos/refresh.sh` (see spec §8.2 /
 
 | Path | Interactive | Cron |
 |---|---|---|
-| `<state>/today.md` | yes (overwrite) | yes (overwrite) |
+| `<state>/today.md` | yes (overwrite) | NO — engine emits brief to stdout; refresh.sh writes the file |
 | `<state>/logs/refresh-*.log` | n/a (logged by refresh.sh, not the engine) | n/a (same) |
 | `<state>/projects/*.md` | yes, only after explicit user `y` confirmation | **NEVER** |
 | `<state>/overrides.jsonl` | yes (append, on `/needle-pick`) | **NEVER** |
 | `<state>/config.yml` | yes, only via `/needle-setup` | **NEVER** |
 
-In **cron mode**, the engine MUST limit its writes to `<state>/today.md`. Any branch that proposes a registry edit (Update flow, Override flow) is unreachable in cron mode — the entry points for those are slash commands, which never trigger from `refresh.sh`.
+In **cron mode**, the engine writes NOTHING. It does not write `<state>/today.md` and it does not write any other file. It RENDERS the brief and emits it to **stdout only**. `refresh.sh` captures that stdout, strips any preamble, and is the sole writer of `<state>/today.md`. This makes cron mode fully read-only for the engine — a stronger and simpler invariant than the old "engine may write today.md" rule, and it is what makes the daily brief preamble-proof (the shell can deterministically strip anything the engine emits before the `#` header; it cannot strip bytes the engine writes directly to today.md). Any branch that proposes a registry edit (Update flow, Override flow) is also unreachable in cron mode — the entry points for those are slash commands, which never trigger from `refresh.sh`.
 
-**Defensive guard:** if a future change ever causes the engine to attempt a write to any path NOT in the cron column of the table during cron mode, the engine MUST abort that write, log a one-line violation marker (`[!] cron-mode write violation: <path>`) to stdout (which lands in `<state>/logs/refresh-*.log`), and continue with the rest of the briefing. Never silently skip — the log entry is how the human sees the breach.
+**Defensive guard:** since the cron column of the table has no `yes` rows, ANY write attempt during cron mode is a violation. If a future change ever causes the engine to attempt a write to any path during cron mode, the engine MUST abort that write, log a one-line violation marker (`[!] cron-mode write violation: <path>`) to stdout (which `refresh.sh` captures into `<state>/logs/refresh-*.log`), and continue rendering the brief to stdout. Never silently skip — the log entry is how the human sees the breach.
 
-The violation marker `[!] cron-mode write violation: <path>` MUST appear in the brief output (not as a separate log entry — there is no separate engine log file). Since refresh.sh captures stdout to `<state>/logs/refresh-<date>.log`, the marker lands there alongside the rest of the brief. The brief continues — do not abort the whole run.
+The violation marker `[!] cron-mode write violation: <path>` is emitted to stdout, ahead of or alongside the rendered brief; since `refresh.sh` captures stdout to `<state>/logs/refresh-<date>.log`, the marker lands there. (Note: in cron mode the brief itself also goes to stdout, not today.md — refresh.sh writes today.md from the stripped stdout.) The brief continues — do not abort the whole run.
 
 ## Inputs
 
@@ -405,11 +407,16 @@ Output discipline: the nudge lines are part of the brief's emit stream — the t
 
 ## Write today.md
 
-Writing `<state>/today.md` is the engine's only state-modifying action during brief rendering. Do not write or modify any other file in the brief-rendering flow — no project files, no override jsonl, no config. The command dispatcher (`plugin/commands/needle.md`) is responsible for invoking the engine only in flows where this rule is appropriate; trust the dispatcher and obey this rule unconditionally. See `## Run mode` for the full write-permission matrix and the cron-mode defensive guard.
+**Where today.md comes from depends on the run mode (see `## Run mode`):**
 
-After rendering the brief, write the full output to `<state>/today.md` (overwrite). The header line `# Move the Needle — YYYY-MM-DD` is the canonical date marker for cache freshness.
+- **Interactive mode** (no `non-interactively` token in the prompt): the engine writes `<state>/today.md` itself via the Write tool. This is the engine's only state-modifying action during interactive brief rendering. Do not write or modify any other file in the brief-rendering flow — no project files, no override jsonl, no config.
+- **Cron mode** (prompt contains `non-interactively`): the engine writes NOTHING. It emits the brief to stdout only, and `refresh.sh` captures that stdout, strips any preamble, and writes `<state>/today.md`. The engine must NOT call the Write tool on today.md (or any file) in cron mode — doing so is a write violation per the `## Run mode` defensive guard.
 
-This applies to both the normal-path brief and the No-clean-pick fallback message — both are pinned by today.md's header date for cache freshness. The fallback's first line is `# Move the Needle — <YYYY-MM-DD today>` (verify in the No clean pick section above), so the same canonical-marker rule applies.
+The command dispatcher (`plugin/commands/needle.md`) is responsible for invoking the engine only in flows where these rules are appropriate; trust the dispatcher and obey these rules unconditionally. See `## Run mode` for the full write-permission matrix and the cron-mode defensive guard.
+
+**Interactive mode:** after rendering the brief, write the full output to `<state>/today.md` (overwrite). The header line `# Move the Needle — YYYY-MM-DD` is the canonical date marker for cache freshness. **Cron mode:** do not write today.md — emit the brief to stdout; refresh.sh writes the file (and the same header line is the canonical date marker once it lands in today.md).
+
+This applies to both the normal-path brief and the No-clean-pick fallback message — both are pinned by today.md's header date for cache freshness. The fallback's first line is `# Move the Needle — <YYYY-MM-DD today>` (verify in the No clean pick section above), so the same canonical-marker rule applies. In cron mode both are emitted to stdout (not written by the engine); in interactive mode both are written by the engine.
 
 ## Final reminder — read before emitting any character
 
