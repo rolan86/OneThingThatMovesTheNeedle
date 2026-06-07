@@ -43,10 +43,23 @@ fi
 
 # Deterministically strip any preamble the engine emitted before the H1 header,
 # so a drifted preamble doesn't fail the diff (the brief body is what we compare).
-# All brief/status/why headers begin with `# Move the Needle`. If no header is
-# found (engine drift / error), write the RAW capture so the diff shows the
-# failure loudly rather than producing a silently-empty actual.md.
-STRIPPED="$(awk '/^# Move the Needle/{f=1} f' "$RAW")"
+#
+# WHY first-match (not last): the brief body may legitimately repeat the header
+# string in quoted/runner-up lines; latching on the FIRST dated header keeps those
+# intact. WHY dated-anchor (not bare `# Move the Needle`): the model sometimes
+# QUOTES the header in preamble before the real brief — a bare-substring latch
+# would start at the quote. Anchoring on a header that ALSO carries an ISO date
+# skips a merely-quoted header (narration rarely reproduces the exact date). The
+# `.*[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]` anchor matches all three modes:
+# brief (`— 2026-06-07`), status (`— Portfolio status (2026-05-09)`), and why
+# (`— Score breakdown (2026-05-10)`) all contain an ISO date after the em-dash.
+# Portable bracket classes (no `{n}` interval) for stock BSD/macOS awk.
+#
+# If no dated header is found (engine drift / error), write the RAW capture so the
+# diff shows the failure loudly rather than producing a silently-empty actual.md.
+# (No sanity floor here — in tests we WANT a too-short/malformed capture written
+# raw so the diff surfaces it; the floor lives only in production refresh.sh.)
+STRIPPED="$(awk '/^# Move the Needle.*[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/{f=1} f' "$RAW")"
 if [ -n "$STRIPPED" ]; then
   printf '%s\n' "$STRIPPED" > "$ACTUAL"
 else

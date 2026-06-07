@@ -42,10 +42,25 @@ stdout. Do NOT write any file — emit the brief to stdout only; the scheduler
 writes today.md. Read-only on the registry — do not modify any project files." \
   > "$LOG" 2>&1 || true
 
-# Deterministically extract the brief: print from the first `# Move the Needle`
-# line onward, discarding any preamble the engine emitted before the H1 header.
-# (All brief/status/why headers begin with `# Move the Needle`.)
-BRIEF="$(awk '/^# Move the Needle/{f=1} f' "$LOG")"
+# Deterministically extract the brief: print from the first DATED `# Move the
+# Needle` header onward, discarding any preamble the engine emitted before it.
+#
+# WHY first-match (not last): the brief body may legitimately repeat the header
+# string in quoted lines, runner-up sections, or multi-section status output.
+# Latching on the FIRST dated header keeps those intact; last-match would drop
+# everything up to the final repeat and truncate a legitimate multi-section brief.
+#
+# WHY dated-anchor (not bare `# Move the Needle`): the model sometimes QUOTES the
+# header in its preamble narration (e.g. `# Move the Needle — example`) before
+# emitting the real brief. A bare-substring latch would start at that quote and
+# pull preamble garbage into today.md. Anchoring on a `# Move the Needle` line
+# that ALSO carries an ISO date skips a merely-quoted header, because the model
+# rarely reproduces the exact ISO date in narration; the real header always does.
+#
+# Portable bracket classes (`[0-9][0-9][0-9][0-9]-...`) are used instead of the
+# `{n}` interval quantifier — BSD/macOS awk does not reliably support intervals
+# without `--re-interval`, and refresh.sh runs on stock macOS.
+BRIEF="$(awk '/^# Move the Needle.*[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/{f=1} f' "$LOG")"
 
 # No-header guard: if the engine errored or emitted only preamble, there is no
 # `# Move the Needle` header. Do NOT overwrite today.md — clobbering a good cache
@@ -53,6 +68,18 @@ BRIEF="$(awk '/^# Move the Needle/{f=1} f' "$LOG")"
 # log and exit non-zero so launchd surfaces the failure.
 if [ -z "$BRIEF" ]; then
   echo "[!] refresh: no brief header found in engine output; today.md left unchanged" >> "$LOG"
+  exit 1
+fi
+
+# Sanity floor: even the empty-registry message is 3 lines (header, blank, body).
+# A capture under 3 lines means the engine truncated mid-render — refuse to
+# overwrite a good cache with a stub. This runs AFTER the no-header guard so an
+# empty BRIEF still hits the no-header path with its specific message; this floor
+# only catches the header-present-but-truncated case. `printf '%s\n'` guarantees
+# a trailing newline so `grep -c ''` counts lines correctly even when BRIEF lacks
+# one (grep -c '' is the portable line counter — matches every line).
+if [ "$(printf '%s\n' "$BRIEF" | grep -c '')" -lt 3 ]; then
+  echo "[!] refresh: brief too short (<3 lines); today.md not written" >> "$LOG"
   exit 1
 fi
 
